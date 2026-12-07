@@ -1,0 +1,36 @@
+// Phase 4: registers, fixed-width types, bitstructs, raw opcodes, inline asm.
+bitstruct Flags {
+    low: u4;
+    pad: 4;   // zero-filled padding
+    high: u4;
+}
+
+fn main() -> u64 {
+    reg rbx counter: u64 = 41;
+    counter = counter + 1;      // rbx = 42
+
+    let flags: u8 = 0b1011_0010;
+    let narrow: bin<4> = 0b1010;
+    let tiny: u1 = 1;
+    let wide: u63 = 7;
+
+    arena 32 {
+        let packed: ptr<u16> = alloc(2);
+        packed[0] = bitpack(Flags, narrow, 0b11);
+        sys_write(1, packed, 2);
+    }
+
+    opbin nop;                  // fixed opcode: 0x90
+    raw {
+        0b10010000,             // NOP as a raw binary byte
+        0x90                    // NOP as a raw hex byte
+    }
+    asm {
+        "nop"
+        "mov rax, rbx"          // inline NASM sees the bound register
+    }
+
+    sys_write(1, "ok\n", 3);
+
+    ret 0;
+}

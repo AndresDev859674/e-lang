@@ -1,0 +1,9 @@
+// Negative Phase 3 test: use-after-move must be a compile-time error.
+fn main() -> u64 {
+    arena 64 {
+        let buf: ptr<u8> = alloc(8);
+        send_buffer(move buf);
+        buf[0] = 1; // error: use of moved 'buf'
+    }
+    ret 0;
+}

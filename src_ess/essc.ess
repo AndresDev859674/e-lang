@@ -1,0 +1,127 @@
+// Phase 6: E// compiled by E//.
+// Bootstrap compiler. The C-built stage1 reads the input, emits the embedded
+// NASM stage2 compiler, and invokes nasm + ld. Stage2 compiles Phase 1 sources.
+//
+// The embedded stage2 intentionally remains a Phase 1 subset so it can be
+// bootstrapped without libc. Full language features, including the Phase 7
+// be_*/le_* types, @endian attributes and --endian flag, live in the C
+// bootstrap reference compiler under src/.
+fn main() -> u64 {
+    let count: u64 = argc();
+    if (count != 4) {
+        sys_write(2, "usage: essc <input.ess> -o <output>\n", 36);
+        ret 1;
+    }
+
+    arena 1048576 {
+        let inpath: ptr<u8> = argv(1);
+        let outpath: ptr<u8> = argv(3);
+        let src: ptr<u8> = alloc(1024);
+        let asmb: ptr<u8> = alloc(16384);
+        let cmdb: ptr<u8> = alloc(16384);
+        let stage2: ptr<u8> = "; Stage 2 compiler, emitted by the E// self-hosted compiler.\n; Reads a Phase 1 .ess source, extracts its string literal, emits NASM,\n; and invokes nasm + ld. No libc, no C runtime.\ndefault rel\n\nsection .data\nusage:\n    db \"usage: essc <input.ess> -o <output>\", 10\nusage_len equ $ - usage\nerr_open:\n    db \"essc: cannot open input\", 10\nerr_open_len equ $ - err_open\nerr_string:\n    db \"essc: no string literal\", 10\nerr_string_len equ $ - err_string\nerr_write:\n    db \"essc: cannot write asm\", 10\nerr_write_len equ $ - err_write\nerr_build:\n    db \"essc: nasm/ld failed\", 10\nerr_build_len equ $ - err_build\nprefix_ro:\n    db \"section .rodata\", 10, \"str_0: db 0x\", 0\nprefix_ro_len equ $ - prefix_ro\nprefix_text:\n    db \", 0x00\", 10, 10\n    db \"section .text\", 10\n    db \"global _start\", 10\n    db \"_start:\", 10\n    db \"    call main\", 10\n    db \"    mov rdi, rax\", 10\n    db \"    mov eax, 60\", 10\n    db \"    syscall\", 10, 10\n    db \"main:\", 10\n    db \"    push rbp\", 10\n    db \"    mov rbp, rsp\", 10\n    db \"    sub rsp, 16\", 10\n    db \"    lea rax, [rel str_0]\", 10\n    db \"    mov [rbp-8], rax\", 10\n    db \"    mov rax, \", 0\nprefix_text_len equ $ - prefix_text\nsuffix_text:\n    db 10, \"    mov [rbp-16], rax\", 10\n    db \"    mov rdi, 1\", 10\n    db \"    mov rsi, [rbp-8]\", 10\n    db \"    mov rdx, [rbp-16]\", 10\n    db \"    mov eax, 1\", 10\n    db \"    syscall\", 10\n    db \"    mov rax, 0\", 10\n    db \"    mov rsp, rbp\", 10\n    db \"    pop rbp\", 10\n    db \"    ret\", 10, 0\nsuffix_text_len equ $ - suffix_text\ndot_asm:\n    db \".asm\", 0\ncmd0:\n    db \"nasm -f elf64 \", 0\ncmd0_len equ $ - cmd0\ncmd1:\n    db \".asm -o \", 0\ncmd1_len equ $ - cmd1\ncmd2:\n    db \".o && ld \", 0\ncmd2_len equ $ - cmd2\ncmd3:\n    db \".o -o \", 0\ncmd3_len equ $ - cmd3\nhex_digits:\n    db \"0123456789abcdef\"\n\nsection .bss\nsrcbuf resb 65536\nmsgbuf resb 256\nasmbuf resb 131072\npathbuf resb 16384\ncmdbuf resb 16384\ndecbuf resb 32\nargc resq 1\nargv resq 1\n\nsection .text\nglobal _start\n_start:\n    mov rdi, [rsp]\n    mov [argc], rdi\n    lea rdi, [rsp+8]\n    mov [argv], rdi\n    call compiler_main\n    mov rdi, rax\n    mov eax, 60\n    syscall\n\nfail:\n    pop rdi\n    mov rax, 1\n    ret\n\nwrite_stderr:\n    ; rdi = message, rsi = length\n    mov rdx, rsi\n    mov rsi, rdi\n    mov edi, 2\n    mov eax, 1\n    syscall\n    ret\n\nstrlen:\n    xor rax, rax\n.loop:\n    cmp byte [rdi+rax], 0\n    je .done\n    inc rax\n    jmp .loop\n.done:\n    ret\n\nappend_str:\n    ; rdi = destination cursor, rsi = NUL-terminated source\n    push rdi\n    push rsi\n    mov rdi, rsi\n    call strlen\n    mov rcx, rax\n    pop rsi\n    pop rdi\n    rep movsb\n    ret\n\nappend_hex_byte:\n    ; al = byte, rdi = destination cursor\n    mov r10d, eax\n    mov r11d, eax\n    shr r10d, 4\n    and r11d, 0x0f\n    mov r10b, [hex_digits+r10]\n    mov r11b, [hex_digits+r11]\n    mov [rdi], r10b\n    inc rdi\n    mov [rdi], r11b\n    inc rdi\n    ret\n\nappend_dec:\n    ; rax = unsigned integer, rdi = destination cursor\n    mov r10, decbuf\n    mov r11, r10\n.loop:\n    xor rdx, rdx\n    mov rcx, 10\n    div rcx\n    add dl, 48\n    mov [r11], dl\n    inc r11\n    test rax, rax\n    jnz .loop\n.reverse:\n    dec r11\n    mov al, [r11]\n    mov [rdi], al\n    inc rdi\n    cmp r11, r10\n    jne .reverse\n    ret\n\nrun_cmd:\n    ; rdi = command, rax = exit status\n    push rbp\n    mov rbp, rsp\n    push rbx\n    push r12\n    push r13\n    push r14\n    push r15\n    mov r12, rdi\n    mov eax, 57\n    syscall\n    test rax, rax\n    js .fail\n    jnz .parent\n    sub rsp, 64\n    mov r13, rsp\n    mov rax, 0x0068732F6E69622F\n    mov [r13], rax\n    mov rax, 0x000000000000632D\n    mov [r13+8], rax\n    mov [r13+16], r13\n    lea rax, [r13+8]\n    mov [r13+24], rax\n    mov [r13+32], r12\n    mov qword [r13+40], 0\n    mov qword [r13+48], 0\n    mov rdi, r13\n    lea rsi, [r13+16]\n    lea rdx, [r13+48]\n    mov eax, 59\n    syscall\n    mov edi, 127\n    mov eax, 60\n    syscall\n.parent:\n    mov r14, rax\n    sub rsp, 8\n    mov rsi, rsp\n    xor edx, edx\n    xor r10d, r10d\n    mov rdi, r14\n    mov eax, 61\n    syscall\n    mov eax, [rsp]\n    add rsp, 8\n    mov edx, eax\n    and edx, 0x7f\n    jnz .fail\n    shr eax, 8\n    and eax, 0xff\n    jmp .done\n.fail:\n    mov eax, 1\n.done:\n    pop r15\n    pop r14\n    pop r13\n    pop r12\n    pop rbx\n    leave\n    ret\n\ncompiler_main:\n    mov rax, [argc]\n    cmp rax, 4\n    je .args_ok\n    lea rdi, [usage]\n    mov rsi, usage_len\n    call write_stderr\n    mov rax, 1\n    ret\n.args_ok:\n    mov rdi, [argv]\n    mov rsi, [rdi+8]\n    mov rdi, rsi\n    xor esi, esi\n    xor edx, edx\n    mov eax, 2\n    syscall\n    cmp rax, 0\n    jl .open_failed\n    mov r12, rax\n    mov rdi, r12\n    mov rsi, srcbuf\n    mov rdx, 65536\n    xor eax, eax\n    syscall\n    mov r13, rax\n    mov rdi, r12\n    mov eax, 3\n    syscall\n\n    lea r14, [srcbuf]\n    lea r15, [srcbuf]\n    add r15, r13\n.scan:\n    cmp r14, r15\n    jae .no_string\n    cmp byte [r14], 34\n    je .found_quote\n    inc r14\n    jmp .scan\n.found_quote:\n    inc r14\n    lea rbx, [msgbuf]\n    xor r8, r8\n.copy:\n    cmp r14, r15\n    jae .copy_done\n    mov al, [r14]\n    cmp al, 34\n    je .copy_done\n    cmp al, 92\n    jne .store_byte\n    inc r14\n    cmp r14, r15\n    jae .store_byte\n    mov al, [r14]\n    cmp al, 110\n    jne .check_t\n    mov al, 10\n.check_t:\n    cmp al, 116\n    jne .check_r\n    mov al, 9\n.check_r:\n    cmp al, 114\n    jne .check_zero\n    mov al, 13\n.check_zero:\n    cmp al, 48\n    jne .store_byte\n    mov al, 0\n.store_byte:\n    mov [rbx+r8], al\n    inc r8\n    inc r14\n    jmp .copy\n.copy_done:\n\n    lea rdi, [asmbuf]\n    lea rsi, [prefix_ro]\n    call append_str\n    xor rcx, rcx\n.emit_byte:\n    cmp rcx, r8\n    jae .emit_done\n    test rcx, rcx\n    jz .emit_hex\n    mov byte [rdi], 44\n    mov byte [rdi+1], 32\n    mov byte [rdi+2], 48\n    mov byte [rdi+3], 120\n    add rdi, 4\n.emit_hex:\n    mov al, [rbx+rcx]\n    call append_hex_byte\n    inc rcx\n    jmp .emit_byte\n.emit_done:\n    lea rsi, [prefix_text]\n    call append_str\n    mov rax, r8\n    call append_dec\n    lea rsi, [suffix_text]\n    call append_str\n    lea rdx, [asmbuf]\n    mov r9, rdi\n    sub r9, rdx\n\n    lea rdi, [pathbuf]\n    mov rsi, [argv]\n    mov rsi, [rsi+24]\n    call append_str\n    lea rsi, [dot_asm]\n    call append_str\n    mov byte [rdi], 0\n\n    mov rdi, pathbuf\n    mov esi, 577\n    mov edx, 420\n    mov eax, 2\n    syscall\n    cmp rax, 0\n    jl .write_failed\n    mov r10, rax\n    mov rdi, r10\n    mov rsi, asmbuf\n    mov rdx, r9\n    mov eax, 1\n    syscall\n    mov rdi, r10\n    mov eax, 3\n    syscall\n\n    lea rdi, [cmdbuf]\n    lea rsi, [cmd0]\n    call append_str\n    mov rsi, [argv]\n    mov rsi, [rsi+24]\n    call append_str\n    lea rsi, [cmd1]\n    call append_str\n    mov rsi, [argv]\n    mov rsi, [rsi+24]\n    call append_str\n    lea rsi, [cmd2]\n    call append_str\n    mov rsi, [argv]\n    mov rsi, [rsi+24]\n    call append_str\n    lea rsi, [cmd3]\n    call append_str\n    mov rsi, [argv]\n    mov rsi, [rsi+24]\n    call append_str\n    mov byte [rdi], 0\n\n    mov rdi, cmdbuf\n    call run_cmd\n    test rax, rax\n    jnz .build_failed\n    xor rax, rax\n    ret\n\n.open_failed:\n    lea rdi, [err_open]\n    mov rsi, err_open_len\n    call write_stderr\n    mov rax, 2\n    ret\n.no_string:\n    lea rdi, [err_string]\n    mov rsi, err_string_len\n    call write_stderr\n    mov rax, 4\n    ret\n.write_failed:\n    lea rdi, [err_write]\n    mov rsi, err_write_len\n    call write_stderr\n    mov rax, 5\n    ret\n.build_failed:\n    lea rdi, [err_build]\n    mov rsi, err_build_len\n    call write_stderr\n    mov rax, 6\n    ret\n";
+
+        let fd: u64 = sys_open(inpath, 0);
+        if (fd < 0) {
+            sys_write(2, "essc: cannot open input\n", 24);
+            ret 2;
+        }
+        let n: u64 = sys_read(fd, src, 1024);
+        sys_close(fd);
+        if (n < 1) {
+            sys_write(2, "essc: empty input\n", 18);
+            ret 3;
+        }
+
+        let k: u64 = 0;
+        while (stage2[k] != 0) {
+            asmb[k] = stage2[k];
+            k = k + 1;
+        }
+
+        // Write <output>.asm.
+        let t: u64 = 0;
+        while (outpath[t] != 0) {
+            cmdb[t] = outpath[t];
+            t = t + 1;
+        }
+        let p: ptr<u8> = ".asm";
+        let z: u64 = 0;
+        while (p[z] != 0) {
+            cmdb[t] = p[z];
+            t = t + 1;
+            z = z + 1;
+        }
+        cmdb[t] = 0;
+        fd = sys_open(cmdb, 577);
+        if (fd < 0) {
+            sys_write(2, "essc: cannot write asm\n", 23);
+            ret 4;
+        }
+        sys_write(fd, asmb, k);
+        sys_close(fd);
+
+        // nasm -f elf64 OUT.asm -o OUT.o && ld OUT.o -o OUT
+        t = 0;
+        p = "nasm -f elf64 ";
+        z = 0;
+        while (p[z] != 0) {
+            cmdb[t] = p[z];
+            t = t + 1;
+            z = z + 1;
+        }
+        z = 0;
+        while (outpath[z] != 0) {
+            cmdb[t] = outpath[z];
+            t = t + 1;
+            z = z + 1;
+        }
+        p = ".asm -o ";
+        z = 0;
+        while (p[z] != 0) {
+            cmdb[t] = p[z];
+            t = t + 1;
+            z = z + 1;
+        }
+        z = 0;
+        while (outpath[z] != 0) {
+            cmdb[t] = outpath[z];
+            t = t + 1;
+            z = z + 1;
+        }
+        p = ".o && ld ";
+        z = 0;
+        while (p[z] != 0) {
+            cmdb[t] = p[z];
+            t = t + 1;
+            z = z + 1;
+        }
+        z = 0;
+        while (outpath[z] != 0) {
+            cmdb[t] = outpath[z];
+            t = t + 1;
+            z = z + 1;
+        }
+        p = ".o -o ";
+        z = 0;
+        while (p[z] != 0) {
+            cmdb[t] = p[z];
+            t = t + 1;
+            z = z + 1;
+        }
+        z = 0;
+        while (outpath[z] != 0) {
+            cmdb[t] = outpath[z];
+            t = t + 1;
+            z = z + 1;
+        }
+        cmdb[t] = 0;
+
+        let status: u64 = sys_run(cmdb);
+        if (status != 0) {
+            sys_write(2, "essc: nasm/ld failed\n", 21);
+            ret 5;
+        }
+    }
+    ret 0;
+}

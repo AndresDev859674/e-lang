@@ -1,0 +1,174 @@
+#include "ast.h"
+
+#include "common.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+Program *ast_new_program(void)
+{
+    Program *program = (Program *)ess_malloc(sizeof(*program));
+    memset(program, 0, sizeof(*program));
+    program->default_endian = ENDIAN_LITTLE;
+    return program;
+}
+
+size_t ast_add_string(Program *program, const unsigned char *bytes, size_t length)
+{
+    char *copy = (char *)ess_malloc(length + 1);
+    memcpy(copy, bytes, length);
+    copy[length] = '\0';
+
+    program->strings = (StringLiteral *)ess_realloc(
+        program->strings, (program->string_count + 1) * sizeof(*program->strings));
+    program->strings[program->string_count].bytes = copy;
+    program->strings[program->string_count].length = length;
+    return program->string_count++;
+}
+
+void ast_add_function(Program *program, Function function)
+{
+    program->functions = (Function *)ess_realloc(
+        program->functions, (program->function_count + 1) * sizeof(*program->functions));
+    program->functions[program->function_count++] = function;
+}
+
+void ast_add_bitstruct(Program *program, BitStruct layout)
+{
+    program->bitstructs = (BitStruct *)ess_realloc(
+        program->bitstructs, (program->bitstruct_count + 1) * sizeof(*program->bitstructs));
+    program->bitstructs[program->bitstruct_count++] = layout;
+}
+
+const BitStruct *ast_find_bitstruct(const Program *program, const char *name)
+{
+    size_t i;
+    for (i = 0; i < program->bitstruct_count; ++i) {
+        if (strcmp(program->bitstructs[i].name, name) == 0) {
+            return &program->bitstructs[i];
+        }
+    }
+    return NULL;
+}
+
+void ast_add_field(BitStruct *layout, BitField field)
+{
+    layout->fields = (BitField *)ess_realloc(
+        layout->fields, (layout->field_count + 1) * sizeof(*layout->fields));
+    layout->fields[layout->field_count++] = field;
+    layout->total_bits += field.width;
+}
+
+void ast_add_stmt(Function *function, Stmt stmt)
+{
+    function->body = (Stmt *)ess_realloc(
+        function->body, (function->body_count + 1) * sizeof(*function->body));
+    function->body[function->body_count++] = stmt;
+}
+
+void ast_add_child_stmt(Stmt *parent, Stmt child)
+{
+    parent->body = (Stmt *)ess_realloc(
+        parent->body, (parent->body_count + 1) * sizeof(*parent->body));
+    parent->body[parent->body_count++] = child;
+}
+
+void ast_add_arg(Stmt *stmt, Expr arg)
+{
+    stmt->args = (Expr *)ess_realloc(stmt->args, (stmt->arg_count + 1) * sizeof(*stmt->args));
+    stmt->args[stmt->arg_count++] = arg;
+}
+
+void ast_add_byte(Stmt *stmt, Expr byte)
+{
+    stmt->bytes = (Expr *)ess_realloc(stmt->bytes, (stmt->byte_count + 1) * sizeof(*stmt->bytes));
+    stmt->bytes[stmt->byte_count++] = byte;
+}
+
+void ast_add_asm_line(Stmt *stmt, char *line)
+{
+    stmt->asm_lines = (char **)ess_realloc(
+        stmt->asm_lines, (stmt->asm_count + 1) * sizeof(*stmt->asm_lines));
+    stmt->asm_lines[stmt->asm_count++] = line;
+}
+
+static void ast_free_expr(Expr *expr)
+{
+    size_t i;
+    if (expr->sub != NULL) {
+        ast_free_expr(expr->sub);
+        free(expr->sub);
+        expr->sub = NULL;
+    }
+    if (expr->right != NULL) {
+        ast_free_expr(expr->right);
+        free(expr->right);
+        expr->right = NULL;
+    }
+    for (i = 0; i < expr->item_count; ++i) {
+        ast_free_expr(expr->items[i]);
+        free(expr->items[i]);
+    }
+    free(expr->items);
+    if (expr->kind == EXPR_IDENT || expr->kind == EXPR_INDEX ||
+        expr->kind == EXPR_MOVE || expr->kind == EXPR_BITPACK) {
+        free(expr->name);
+    }
+}
+
+static void ast_free_stmt(Stmt *stmt)
+{
+    size_t i;
+    free(stmt->name);
+    free(stmt->reg_name);
+    ast_free_expr(&stmt->value);
+    ast_free_expr(&stmt->index);
+    for (i = 0; i < stmt->arg_count; ++i) {
+        ast_free_expr(&stmt->args[i]);
+    }
+    free(stmt->args);
+    for (i = 0; i < stmt->byte_count; ++i) {
+        ast_free_expr(&stmt->bytes[i]);
+    }
+    free(stmt->bytes);
+    for (i = 0; i < stmt->asm_count; ++i) {
+        free(stmt->asm_lines[i]);
+    }
+    free(stmt->asm_lines);
+    for (i = 0; i < stmt->body_count; ++i) {
+        ast_free_stmt(&stmt->body[i]);
+    }
+    free(stmt->body);
+}
+
+static void ast_free_function(Function *function)
+{
+    size_t i;
+    free(function->name);
+    for (i = 0; i < function->body_count; ++i) {
+        ast_free_stmt(&function->body[i]);
+    }
+    free(function->body);
+}
+
+void ast_free_program(Program *program)
+{
+    size_t i;
+    if (program == NULL) {
+        return;
+    }
+    for (i = 0; i < program->function_count; ++i) {
+        ast_free_function(&program->functions[i]);
+    }
+    free(program->functions);
+    for (i = 0; i < program->bitstruct_count; ++i) {
+        free(program->bitstructs[i].name);
+        free(program->bitstructs[i].fields);
+    }
+    free(program->bitstructs);
+    for (i = 0; i < program->string_count; ++i) {
+        free(program->strings[i].bytes);
+    }
+    free(program->strings);
+    free(program);
+}

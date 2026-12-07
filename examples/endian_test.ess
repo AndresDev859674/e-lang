@@ -1,0 +1,168 @@
+// Phase 7: native zero-overhead endianness.
+// Verifies explicit be_*/le_* types, @endian(big|little) bitstructs, and the
+// --endian=big default by storing values into raw memory and inspecting bytes.
+//
+// Build normally:      essc examples/endian_test.ess -o build/endian_test
+// Build big-endian:    essc --endian=big examples/endian_test.ess -o build/endian_test_be
+
+@endian(big)
+bitstruct BigMagic {
+    b0: u8;
+    b1: u8;
+    b2: u8;
+    b3: u8;
+}
+
+@endian(little)
+bitstruct LittleMagic {
+    l0: u8;
+    l1: u8;
+    l2: u8;
+    l3: u8;
+}
+
+fn main() -> u64 {
+    arena 4096 {
+        let mem: ptr<u8> = alloc(64);
+        let z: u64 = 0;
+        while (z < 64) {
+            mem[z] = 0;
+            z = z + 1;
+        }
+
+        // Explicit big-endian 16-bit store.
+        let b16: ptr<be_u16> = mem;
+        b16[0] = 0x1234;
+        if (mem[0] != 0x12) {
+            sys_write(2, "be_u16 failed\n", 14);
+            ret 1;
+        }
+        if (mem[1] != 0x34) {
+            sys_write(2, "be_u16 failed\n", 14);
+            ret 1;
+        }
+        sys_write(1, "be_u16 ok: 12 34\n", 17);
+
+        // Explicit little-endian 16-bit store.
+        let l16: ptr<le_u16> = mem + 2;
+        l16[0] = 0x1234;
+        if (mem[2] != 0x34) {
+            sys_write(2, "le_u16 failed\n", 14);
+            ret 1;
+        }
+        if (mem[3] != 0x12) {
+            sys_write(2, "le_u16 failed\n", 14);
+            ret 1;
+        }
+        sys_write(1, "le_u16 ok: 34 12\n", 17);
+
+        // Explicit big-endian 32-bit store.
+        let b32: ptr<be_u32> = mem + 4;
+        b32[0] = 0x11223344;
+        if (mem[4] != 0x11) { sys_write(2, "be_u32 failed\n", 14); ret 1; }
+        if (mem[5] != 0x22) { sys_write(2, "be_u32 failed\n", 14); ret 1; }
+        if (mem[6] != 0x33) { sys_write(2, "be_u32 failed\n", 14); ret 1; }
+        if (mem[7] != 0x44) { sys_write(2, "be_u32 failed\n", 14); ret 1; }
+        sys_write(1, "be_u32 ok: 11 22 33 44\n", 23);
+
+        // Explicit little-endian 32-bit store.
+        let l32: ptr<le_u32> = mem + 8;
+        l32[0] = 0x11223344;
+        if (mem[8] != 0x44) { sys_write(2, "le_u32 failed\n", 14); ret 1; }
+        if (mem[9] != 0x33) { sys_write(2, "le_u32 failed\n", 14); ret 1; }
+        if (mem[10] != 0x22) { sys_write(2, "le_u32 failed\n", 14); ret 1; }
+        if (mem[11] != 0x11) { sys_write(2, "le_u32 failed\n", 14); ret 1; }
+        sys_write(1, "le_u32 ok: 44 33 22 11\n", 23);
+
+        // Explicit big-endian 64-bit store.
+        let b64: ptr<be_u64> = mem + 16;
+        b64[0] = 0x1122334455667788;
+        if (mem[16] != 0x11) { sys_write(2, "be_u64 failed\n", 14); ret 1; }
+        if (mem[17] != 0x22) { sys_write(2, "be_u64 failed\n", 14); ret 1; }
+        if (mem[18] != 0x33) { sys_write(2, "be_u64 failed\n", 14); ret 1; }
+        if (mem[19] != 0x44) { sys_write(2, "be_u64 failed\n", 14); ret 1; }
+        if (mem[20] != 0x55) { sys_write(2, "be_u64 failed\n", 14); ret 1; }
+        if (mem[21] != 0x66) { sys_write(2, "be_u64 failed\n", 14); ret 1; }
+        if (mem[22] != 0x77) { sys_write(2, "be_u64 failed\n", 14); ret 1; }
+        if (mem[23] != 0x88) { sys_write(2, "be_u64 failed\n", 14); ret 1; }
+        sys_write(1, "be_u64 ok: 11 22 33 44 55 66 77 88\n", 35);
+
+        // Explicit little-endian 64-bit store.
+        let l64: ptr<le_u64> = mem + 24;
+        l64[0] = 0x1122334455667788;
+        if (mem[24] != 0x88) { sys_write(2, "le_u64 failed\n", 14); ret 1; }
+        if (mem[25] != 0x77) { sys_write(2, "le_u64 failed\n", 14); ret 1; }
+        if (mem[26] != 0x66) { sys_write(2, "le_u64 failed\n", 14); ret 1; }
+        if (mem[27] != 0x55) { sys_write(2, "le_u64 failed\n", 14); ret 1; }
+        if (mem[28] != 0x44) { sys_write(2, "le_u64 failed\n", 14); ret 1; }
+        if (mem[29] != 0x33) { sys_write(2, "le_u64 failed\n", 14); ret 1; }
+        if (mem[30] != 0x22) { sys_write(2, "le_u64 failed\n", 14); ret 1; }
+        if (mem[31] != 0x11) { sys_write(2, "le_u64 failed\n", 14); ret 1; }
+        sys_write(1, "le_u64 ok: 88 77 66 55 44 33 22 11\n", 35);
+
+        // @endian(big) bitstruct: field 0 lands in the most significant byte.
+        let bigv: u64 = bitpack(BigMagic, 0x7F, 0x45, 0x4C, 0x46);
+        if (bigv != 0x7F454C46) {
+            sys_write(2, "big bitstruct value failed\n", 27);
+            ret 1;
+        }
+        let bigwords: ptr<u32> = mem + 32;
+        bigwords[0] = bitpack(BigMagic, 0x7F, 0x45, 0x4C, 0x46);
+        if (mem[32] != 0x7F) { sys_write(2, "big bitstruct failed\n", 21); ret 1; }
+        if (mem[33] != 0x45) { sys_write(2, "big bitstruct failed\n", 21); ret 1; }
+        if (mem[34] != 0x4C) { sys_write(2, "big bitstruct failed\n", 21); ret 1; }
+        if (mem[35] != 0x46) { sys_write(2, "big bitstruct failed\n", 21); ret 1; }
+        sys_write(1, "big bitstruct ok: 7f 45 4c 46\n", 30);
+
+        // @endian(little) bitstruct: field 0 lands in the least significant byte.
+        let littlev: u64 = bitpack(LittleMagic, 0x7F, 0x45, 0x4C, 0x46);
+        if (littlev != 0x464C457F) {
+            sys_write(2, "little bitstruct value failed\n", 30);
+            ret 1;
+        }
+        let littlewords: ptr<u32> = mem + 36;
+        littlewords[0] = bitpack(LittleMagic, 0x7F, 0x45, 0x4C, 0x46);
+        if (mem[36] != 0x7F) { sys_write(2, "little bitstruct failed\n", 24); ret 1; }
+        if (mem[37] != 0x45) { sys_write(2, "little bitstruct failed\n", 24); ret 1; }
+        if (mem[38] != 0x4C) { sys_write(2, "little bitstruct failed\n", 24); ret 1; }
+        if (mem[39] != 0x46) { sys_write(2, "little bitstruct failed\n", 24); ret 1; }
+        sys_write(1, "little bitstruct ok: 7f 45 4c 46\n", 33);
+
+        // Scalar endian types keep their logical value across stack loads and
+        // stores; the bytes in their slot are swapped at the storage boundary.
+        let scalar_be: be_u32 = 0x11223344;
+        if (scalar_be != 0x11223344) {
+            sys_write(2, "be_u32 scalar failed\n", 21);
+            ret 1;
+        }
+        if (scalar_be + 1 != 0x11223345) {
+            sys_write(2, "be_u32 scalar failed\n", 21);
+            ret 1;
+        }
+        let scalar_le: le_u16 = 0x1234;
+        if (scalar_le != 0x1234) {
+            sys_write(2, "le_u16 scalar failed\n", 21);
+            ret 1;
+        }
+        let scalar_native: u16 = 0x1234;
+        if (scalar_native != 0x1234) {
+            sys_write(2, "native scalar failed\n", 21);
+            ret 1;
+        }
+        sys_write(1, "scalar endian types ok\n", 23);
+
+        // A plain pointer follows the --endian flag; both orders are valid.
+        let native: ptr<u16> = mem + 40;
+        native[0] = 0x1234;
+        if (mem[40] == 0x12) {
+            if (mem[41] != 0x34) { sys_write(2, "native u16 failed\n", 18); ret 1; }
+            sys_write(1, "native u16: big (12 34)\n", 24);
+        } else {
+            if (mem[40] != 0x34) { sys_write(2, "native u16 failed\n", 18); ret 1; }
+            if (mem[41] != 0x12) { sys_write(2, "native u16 failed\n", 18); ret 1; }
+            sys_write(1, "native u16: little (34 12)\n", 27);
+        }
+    }
+    sys_write(1, "endian test passed\n", 19);
+    ret 0;
+}

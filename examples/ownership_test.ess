@@ -1,0 +1,18 @@
+// Phase 3: single ownership with move.
+fn main() -> u64 {
+    arena 64 {
+        let buf: ptr<u8> = alloc(8);
+
+        buf[0] = 79; // 'O'
+        buf[1] = 75; // 'K'
+        buf[2] = 10; // '\n'
+        sys_write(1, buf, 3);
+
+        // Ownership moves to the sink; buf is now moved-out.
+        send_buffer(move buf);
+    }
+
+    sys_write(1, "ok\n", 3);
+
+    ret 0;
+}
