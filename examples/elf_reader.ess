@@ -1,0 +1,92 @@
+// Phase 7: ELF64 header reader.
+// Opens a native binary, reads its 64-byte ELF64 header into an arena, then
+// reassembles the magic and entry point from little-endian header bytes using
+// bit-fields, and finally prints the entry point as a hex address.
+//
+// Usage: elf_reader [path]   (defaults to build/hello)
+
+@endian(little)
+bitstruct ElfMagic {
+    m0: u8;
+    m1: u8;
+    m2: u8;
+    m3: u8;
+}
+
+@endian(little)
+bitstruct ElfEntry {
+    e0: u8;
+    e1: u8;
+    e2: u8;
+    e3: u8;
+    e4: u8;
+    e5: u8;
+    e6: u8;
+    e7: u8;
+}
+
+fn main() -> u64 {
+    let path: ptr<u8> = "build/hello";
+    if (argc() > 1) {
+        path = argv(1);
+    }
+
+    arena 4096 {
+        let hdr: ptr<u8> = alloc(64);
+        let fd: u64 = sys_open(path, 0);
+        if (fd < 0) {
+            sys_write(2, "elf_reader: cannot open file\n", 29);
+            ret 1;
+        }
+
+        let n: u64 = sys_read(fd, hdr, 64);
+        sys_close(fd);
+        if (n < 64) {
+            sys_write(2, "elf_reader: short read\n", 23);
+            ret 2;
+        }
+
+        // e_ident[EI_MAG0..EI_MAG3] packed into one value with a bitstruct.
+        let expected: u64 = bitpack(ElfMagic, 0x7F, 0x45, 0x4C, 0x46);
+        let magic: u64 = bitpack(ElfMagic, hdr[0], hdr[1], hdr[2], hdr[3]);
+        if (magic != expected) {
+            sys_write(2, "elf_reader: not an ELF file\n", 28);
+            ret 3;
+        }
+        sys_write(1, "ELF magic: 7f 45 4c 46\n", 23);
+
+        // e_ident[EI_CLASS] == ELFCLASS64
+        if (hdr[4] != 2) {
+            sys_write(2, "elf_reader: not ELF64\n", 22);
+            ret 4;
+        }
+        sys_write(1, "class: ELF64\n", 13);
+
+        // e_entry is an 8-byte little-endian value at offset 24. Packing the
+        // bytes in order places hdr[24] in the low 8 bits.
+        let entry: u64 = bitpack(ElfEntry,
+            hdr[24], hdr[25], hdr[26], hdr[27],
+            hdr[28], hdr[29], hdr[30], hdr[31]);
+
+        let hexbuf: ptr<u8> = alloc(16);
+        let digits: u64 = 16;
+        let shift: u64 = 60;
+        let hpos: u64 = 0;
+        while (digits > 0) {
+            let nibble: u64 = (entry >> shift) & 0xF;
+            if (nibble < 10) {
+                hexbuf[hpos] = 48 + nibble;
+            } else {
+                hexbuf[hpos] = 87 + nibble;   // 'a' - 10
+            }
+            hpos = hpos + 1;
+            shift = shift - 4;
+            digits = digits - 1;
+        }
+
+        sys_write(1, "entry: 0x", 9);
+        sys_write(1, hexbuf, 16);
+        sys_write(1, "\n", 1);
+    }
+    ret 0;
+}

@@ -1,0 +1,267 @@
+# 02 — Getting Started
+
+This chapter builds the toolchain, compiles a program, runs it, and shows the commands used by the test suite.
+
+## 1. Requirements
+
+E// targets **Linux x86-64** with the current native backend. You need:
+
+| Tool | Purpose |
+| --- | --- |
+| `gcc` (or another C99 compiler) | builds the E//C compiler and VM |
+| `nasm` | assembles generated `.asm` files |
+| `ld` (GNU binutils) | links the ELF64 executable |
+| `make` | convenience targets |
+| `python3` | only for the TCP integration test |
+
+The C sources are strict C99 (`-std=c99 -Wall -Wextra -pedantic`) and use no external libraries. The generated programs use Linux syscalls directly.
+
+Check the tools:
+
+```console
+$ gcc --version | head -1
+$ nasm -v
+$ ld --version | head -1
+```
+
+## 2. Build the toolchain
+
+From the repository root:
+
+```console
+$ make
+```
+
+This produces:
+
+- `./essc` — the compiler
+- `./essvm` — the bytecode interpreter
+
+To remove build products:
+
+```console
+$ make clean
+```
+
+`make all` builds both binaries without running tests.
+
+## 3. Your first program
+
+Create `hello.ess` (the repository already has `examples/hello.ess`):
+
+```ess
+fn main() -> u64 {
+    let msg: ptr<u8> = "Hello World!\n";
+    let len: u64 = 13;
+    sys_write(1, msg, len);
+    ret 0;
+}
+```
+
+Compile and run:
+
+```console
+$ ./essc hello.ess -o build/hello
+$ ./build/hello
+Hello World!
+$ echo $?
+0
+```
+
+`main` returns a `u64`. The generated `_start` moves that value into `rdi` and calls `ess_exit`, which invokes `exit_group`.
+
+### What gets generated
+
+```console
+$ ./essc examples/hello.ess -o build/hello --emit-asm
+$ sed -n '/^main:/,/^ess_exit:/p' build/hello.asm
+```
+
+```nasm
+main:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 16
+    lea rax, [rel str_0]
+    mov [rbp-8], rax
+    mov rax, 13
+    mov [rbp-16], rax
+    mov rdi, 1
+    mov rsi, [rbp-8]
+    mov rdx, [rbp-16]
+    call ess_sys_write
+    mov rax, 0
+    mov rsp, rbp
+    pop rbp
+    ret
+```
+
+The string is emitted into `.rodata` with a trailing NUL:
+
+```nasm
+section .rodata
+str_0: db 0x48, 0x65, 0x6C, 0x6C, 0x6F, 0x20, 0x57, 0x6F, 0x72, 0x6C, 0x64, 0x21, 0x0A, 0x00
+```
+
+The extra NUL is deliberate: builtins such as `sys_open` and `sys_run` expect C-style paths/commands.
+
+## 4. CLI reference
+
+```text
+usage: essc <input.ess> [-o output] [--endian=little|big] [--emit-asm | --emit-bytecode | --vm]
+```
+
+Examples:
+
+```console
+$ ./essc examples/hello.ess -o build/hello
+$ ./essc examples/hello.ess --emit-asm -o build/hello       # keep build/hello.asm
+$ ./essc examples/vm_test.ess --emit-bytecode -o build/vm_test.essb
+$ ./essvm build/vm_test.essb
+$ ./essc examples/vm_test.ess --vm                         # compile and run in-process
+$ ./essc --endian=big examples/endian_test.ess -o build/endian_test_be
+$ ./essc --endian big examples/endian_test.ess -o build/endian_test_be
+```
+
+Rules:
+
+- The input **must** end in `.ess`.
+- Without `-o`, the output is the input path without the extension. With `--emit-bytecode`, the default extension is `.essb`.
+- `--emit-asm` still links a native executable; it just does not delete `<output>.asm`.
+- If assembly or linking fails, `essc` keeps the `.asm` file and prints its path for debugging.
+- `--vm` and `--emit-bytecode` use the portable backend, which supports a smaller language subset. See [11-EVM-BYTECODE.md](11-EVM-BYTECODE.md).
+- `--endian` affects unannotated multi-byte types. Explicit `be_*`/`le_*` types and `@endian` bitstructs keep their declared order. See [07-ENDIANNESS.md](07-ENDIANNESS.md).
+
+## 5. Run the test suite
+
+```console
+$ make test
+```
+
+This target:
+
+1. builds the compiler and VM,
+2. runs the self-hosting bootstrap,
+3. compiles and runs the phase 1–5 examples,
+4. checks that negative tests fail with the expected one-line diagnostics.
+
+Expected tail:
+
+```text
+Phase 6 bootstrap passed: E// compiled E//, independent of C
+Phase 1 test passed: 'Hello World!', exit 0
+Phase 2 test passed: lexical scopes + arenas, exit 0
+Phase 3 test passed: move accepted, exit 0
+Phase 3 check: use-after-move rejected
+Phase 3 check: double move rejected
+Phase 3 check: out-of-scope arena pointer rejected
+Phase 3 example rejected: fail_move.ess (one line)
+Phase 3 example rejected: fail_scope.ess (one line)
+Phase 4 test passed: registers, bitstructs, raw opcodes, inline asm, exit 0
+Phase 5 test passed: essc --vm ran bytecode, exit 0
+Phase 5 test passed: essvm ran saved bytecode, exit 0
+```
+
+Then the advanced suite:
+
+```console
+$ make test-advanced
+```
+
+Expected tail:
+
+```text
+Advanced examples built: elf_reader, net_echo, fib_bench, endian_test
+Phase 7 test passed: be/le types, @endian bitstructs, little default
+Phase 7 test passed: --endian=big changes default memory order
+Phase 7 test passed: VM and essvm honor be/le pointer byte order
+Advanced test passed: ELF64 magic + entry point parsed
+Advanced test passed: fib(60) benchmark
+Advanced test passed: TCP echo, 2 connections, per-connection arena
+```
+
+### Individual targets
+
+| Target | What it does |
+| --- | --- |
+| `make bootstrap` | Builds stage 1, stage 2, and `hello_self`; verifies output. |
+| `make advanced` | Compiles `elf_reader`, `net_echo`, `fib_bench`, `endian_test`. |
+| `make test-endian` | Runs native and `--endian=big` endian tests plus VM byte-order checks. |
+| `make test-advanced` | Runs `advanced`, `test-endian`, ELF parsing, benchmark, and TCP echo. |
+
+## 6. A tour of the examples
+
+| Program | Command | What to look for |
+| --- | --- | --- |
+| `hello.ess` | `./essc examples/hello.ess -o build/hello && ./build/hello` | string literal + `sys_write` |
+| `arena_test.ess` | `./essc examples/arena_test.ess -o build/arena_test && ./build/arena_test` | nested scopes, shadowing, two arenas |
+| `ownership_test.ess` | `./essc examples/ownership_test.ess -o build/ownership_test && ./build/ownership_test` | accepted `move` |
+| `hw_test.ess` | `./essc examples/hw_test.ess -o build/hw_test && ./build/hw_test \| od -An -tx1` | exact bytes `0a 03 6f 6b 0a` |
+| `vm_test.ess` | `./essc examples/vm_test.ess --vm` | `VM OK` / `*VM OK` |
+| `elf_reader.ess` | `./build/elf_reader build/hello` | ELF magic and entry point |
+| `endian_test.ess` | `./build/endian_test` | every byte-order mode |
+| `fib_bench.ess` | `./build/fib_bench` | `fib(60)` and `rdtsc` cycles |
+| `net_echo.ess` | `./build/net_echo 18080 1` | TCP echo server |
+
+The hardware example writes raw bytes before the text:
+
+```console
+$ ./build/hw_test | od -An -tx1
+ 0a 03 6f 6b 0a
+```
+
+`0a 03` is the packed `Flags` bitstruct (`low = 0b1010`, pad, `high = 0b11`), followed by `ok\n`.
+
+## 7. Troubleshooting
+
+### `essc: nasm/ld failed`
+
+The generated assembly is kept next to the output. Inspect it:
+
+```console
+$ ./essc examples/hello.ess -o build/hello
+essc: nasm/ld failed (status 256)
+essc: generated assembly kept at 'build/hello.asm' for debugging
+$ nasm -f elf64 build/hello.asm -o build/hello.o
+```
+
+Common causes are an unknown identifier in `asm { ... }`, a register name the backend does not know, or a missing `nasm`.
+
+### `essc: input must be a .ess file`
+
+The compiler intentionally requires the `.ess` extension. Rename the source or pass a `.ess` path.
+
+### `essc: ...: line N: alloc outside arena`
+
+`alloc(n)` is only legal inside an `arena N { ... }` block. See [04-MEMORY-AND-ARENAS.md](04-MEMORY-AND-ARENAS.md).
+
+### `essc: ...: line N: use of moved 'x'`
+
+The value was passed to `move` and then used again. Reorder the code or move the value once, at the end of its useful life. See [05-OWNERSHIP-SYSTEM.md](05-OWNERSHIP-SYSTEM.md).
+
+### `essc: ...: line N: arena pointer 'p' out of scope`
+
+An arena-backed pointer escaped its arena block. Keep the pointer's use inside the arena, or copy the data into an outer arena/stack value. See [04-MEMORY-AND-ARENAS.md](04-MEMORY-AND-ARENAS.md).
+
+### `essc: bytecode: control flow not supported`
+
+`--vm` and `--emit-bytecode` use the portable backend, which currently supports straight-line code only. Compile natively, or restructure the program. See [11-EVM-BYTECODE.md](11-EVM-BYTECODE.md).
+
+### TCP test fails with “Address already in use”
+
+The test uses port `18471` and sets `SO_REUSEADDR`. If a previous run is still alive, stop it:
+
+```console
+$ pkill net_echo
+$ make test-advanced
+```
+
+### Running on a non-x86-64 host
+
+The native backend emits x86-64 ELF only. The VM (`essvm`) is C99 and can be built elsewhere, but the current bytecode subset is limited. See [12-PORTING-GUIDE.md](12-PORTING-GUIDE.md).
+
+## 8. Next steps
+
+- Learn the complete language surface: [03-SYNTAX-AND-TYPES.md](03-SYNTAX-AND-TYPES.md).
+- Understand the arena model and its generated assembly: [04-MEMORY-AND-ARENAS.md](04-MEMORY-AND-ARENAS.md).
+- Move on to ownership: [05-OWNERSHIP-SYSTEM.md](05-OWNERSHIP-SYSTEM.md).

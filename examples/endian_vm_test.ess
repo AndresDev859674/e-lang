@@ -1,0 +1,21 @@
+// Phase 7: endian byte order through the portable bytecode VM.
+// The native backend swaps with bswap/rol at the memory boundary; the VM uses
+// the sign of the encoded element size to apply the same byte order. The
+// emitted bytes must be big-endian for be_u32 and little-endian for le_u32.
+//
+// Run with: essc --vm examples/endian_vm_test.ess | od -An -tx1
+// Expected: 11 22 33 44 44 33 22 11
+
+fn main() -> u64 {
+    arena 4096 {
+        let buf: ptr<u8> = alloc(8);
+        let big: ptr<be_u32> = buf;
+        big[0] = 0x11223344;
+        sys_write(1, buf, 4);
+
+        let little: ptr<le_u32> = buf + 4;
+        little[0] = 0x11223344;
+        sys_write(1, buf + 4, 4);
+    }
+    ret 0;
+}

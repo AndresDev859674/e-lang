@@ -1,0 +1,56 @@
+// Phase 7: iterative Fibonacci benchmark.
+// The hot loop runs with explicit register bindings (rbx/r12-r14), the result
+// is handed to rax, and rdtsc() measures elapsed CPU cycles.
+
+fn main() -> u64 {
+    let n: u64 = 60;
+
+    reg rbx lo: u64 = 0;
+    reg r12 hi: u64 = 1;
+    reg r13 i: u64 = 0;
+    reg r14 tmp: u64 = 0;
+
+    let t0: u64 = rdtsc();
+    while (i < n) {
+        tmp = lo + hi;
+        lo = hi;
+        hi = tmp;
+        i = i + 1;
+    }
+    let t1: u64 = rdtsc();
+
+    // Bind the result to rax explicitly, then snapshot it before the
+    // decimal printer uses rax as a scratch register.
+    reg rax result: u64 = 0;
+    asm {
+        "mov rax, rbx"          // lo holds fib(n)
+    }
+    let fib: u64 = result;
+    let cycles: u64 = t1 - t0;
+
+    arena 128 {
+        let buf: ptr<u8> = alloc(32);
+
+        let pos: u64 = 32;
+        let v: u64 = fib;
+        while (v > 0) {
+            pos = pos - 1;
+            buf[pos] = 48 + (v % 10);
+            v = v / 10;
+        }
+        sys_write(1, "fib(60) = ", 10);
+        sys_write(1, buf + pos, 32 - pos);
+        sys_write(1, "\ncycles: ", 9);
+
+        pos = 32;
+        v = cycles;
+        while (v > 0) {
+            pos = pos - 1;
+            buf[pos] = 48 + (v % 10);
+            v = v / 10;
+        }
+        sys_write(1, buf + pos, 32 - pos);
+        sys_write(1, "\n", 1);
+    }
+    ret 0;
+}

@@ -1,0 +1,42 @@
+// Phase 2: lexical scopes, arenas, and automatic scope-exit cleanup.
+fn main() -> u64 {
+    let banner: ptr<u8> = "arena ok\n";
+
+    arena 4096 {
+        let buf: ptr<u8> = alloc(16);
+
+        // Write "arena\n" into arena memory.
+        buf[0] = 97;
+        buf[1] = 114;
+        buf[2] = 101;
+        buf[3] = 110;
+        buf[4] = 97;
+        buf[5] = 10;
+        sys_write(1, buf, 6);
+
+        {
+            // Inner scope: alloc still comes from the enclosing arena.
+            // This buf shadows the outer one.
+            let buf: ptr<u8> = alloc(8);
+            buf[0] = 79;
+            buf[1] = 75;
+            buf[2] = 10;
+            sys_write(1, buf, 3);
+        }
+
+        // The outer buf is visible again after the nested scope closes.
+        sys_write(1, buf, 6);
+    } // essc injects ess_arena_destroy here
+
+    arena 64 {
+        let msg: ptr<u8> = alloc(8);
+        msg[0] = 72;
+        msg[1] = 105;
+        msg[2] = 10;
+        sys_write(1, msg, 3);
+    }
+
+    sys_write(1, banner, 9);
+
+    ret 0;
+}

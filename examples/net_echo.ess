@@ -1,0 +1,107 @@
+// Phase 7: minimal TCP echo server.
+// Demonstrates socket/bind/listen/accept syscalls, byte-addressed sockaddr
+// construction, and a per-connection arena with deterministic cleanup.
+// Usage: net_echo [port] [connections]
+// Defaults: port 18080, one connection, bound to 127.0.0.1.
+
+fn main() -> u64 {
+    let port: u64 = 18080;
+    if (argc() > 1) {
+        let ps: ptr<u8> = argv(1);
+        let pi: u64 = 0;
+        port = 0;
+        while (ps[pi] != 0) {
+            port = (port * 10) + (ps[pi] - 48);
+            pi = pi + 1;
+        }
+    }
+
+    let limit: u64 = 1;
+    if (argc() > 2) {
+        let cs: ptr<u8> = argv(2);
+        let ci: u64 = 0;
+        limit = 0;
+        while (cs[ci] != 0) {
+            limit = (limit * 10) + (cs[ci] - 48);
+            ci = ci + 1;
+        }
+    }
+
+    arena 4096 {
+        let sa: ptr<u8> = alloc(16);
+        let zi: u64 = 0;
+        while (zi < 16) {
+            sa[zi] = 0;
+            zi = zi + 1;
+        }
+
+        // sockaddr_in: AF_INET is a host (little-endian) u16, the port is
+        // written in network byte order. The explicit endian types let the
+        // codegen pick the right byte order with no manual shifts.
+        let family: ptr<le_u16> = sa;
+        family[0] = 2;                   // AF_INET
+        let net_port: ptr<be_u16> = sa + 2;
+        net_port[0] = port;              // network byte order
+        sa[4] = 127;                     // 127.0.0.1
+        sa[5] = 0;
+        sa[6] = 0;
+        sa[7] = 1;
+
+        let srv: u64 = sys_socket(2, 1, 0);   // AF_INET, SOCK_STREAM
+        if (srv < 0) {
+            sys_write(2, "net_echo: socket failed\n", 24);
+            ret 1;
+        }
+
+        // Allow immediate rebinding while old connections sit in TIME_WAIT.
+        let one: ptr<u8> = alloc(4);
+        one[0] = 1;
+        one[1] = 0;
+        one[2] = 0;
+        one[3] = 0;
+        let opt: u64 = sys_setsockopt(srv, 1, 2, one, 4);   // SOL_SOCKET, SO_REUSEADDR
+        if (opt < 0) {
+            sys_write(2, "net_echo: setsockopt failed\n", 28);
+            ret 5;
+        }
+
+        let rc: u64 = sys_bind(srv, sa, 16);
+        if (rc < 0) {
+            sys_write(2, "net_echo: bind failed\n", 22);
+            ret 2;
+        }
+
+        rc = sys_listen(srv, 4);
+        if (rc < 0) {
+            sys_write(2, "net_echo: listen failed\n", 24);
+            ret 3;
+        }
+        sys_write(1, "listening\n", 10);
+
+        let served: u64 = 0;
+        while (served < limit) {
+            let conn: u64 = sys_accept(srv, 0, 0);
+            if (conn < 0) {
+                sys_write(2, "net_echo: accept failed\n", 24);
+                ret 4;
+            }
+
+            // Every connection gets its own arena. The request buffer dies
+            // deterministically at the closing brace.
+            arena 4096 {
+                let req: ptr<u8> = alloc(1024);
+                let got: u64 = sys_read(conn, req, 1024);
+                if (got > 0) {
+                    sys_write(1, "request: ", 9);
+                    sys_write(1, req, got);
+                    sys_write(conn, "E// echo\n", 9);
+                }
+                sys_close(conn);
+            }
+            served = served + 1;
+        }
+
+        sys_close(srv);
+    }
+    ret 0;
+}

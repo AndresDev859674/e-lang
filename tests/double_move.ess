@@ -1,0 +1,8 @@
+fn main() -> u64 {
+    arena 64 {
+        let buf: ptr<u8> = alloc(8);
+        send_buffer(move buf);
+        send_buffer(move buf);
+    }
+    ret 0;
+}

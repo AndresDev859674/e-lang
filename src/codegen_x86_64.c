@@ -1,0 +1,585 @@
+#include "codegen_x86_64.h"
+
+#include "platform.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static unsigned long label_counter = 0;
+
+/* The native x86-64 backend always writes memory in host (little-endian)
+ * order internally; values declared with the opposite byte order are swapped
+ * at the storage boundary with a single hardware instruction. */
+static int endian_needs_swap(int endian, int width)
+{
+    return endian == ENDIAN_BIG && width > 8; /* host is little-endian */
+}
+
+static int width_bytes(int width)
+{
+    if (width <= 8) return 1;
+    if (width <= 16) return 2;
+    if (width <= 32) return 4;
+    return 8;
+}
+
+static const char *reg_of_size(const char *reg, int bytes)
+{
+    static const char *q[] = {
+        "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp",
+        "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"
+    };
+    static const char *d[] = {
+        "eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp",
+        "r8d", "r9d", "r10d", "r11d", "r12d", "r13d", "r14d", "r15d"
+    };
+    static const char *w[] = {
+        "ax", "bx", "cx", "dx", "si", "di", "bp", "sp",
+        "r8w", "r9w", "r10w", "r11w", "r12w", "r13w", "r14w", "r15w"
+    };
+    static const char *b[] = {
+        "al", "bl", "cl", "dl", "sil", "dil", "bpl", "spl",
+        "r8b", "r9b", "r10b", "r11b", "r12b", "r13b", "r14b", "r15b"
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(q) / sizeof(q[0]); ++i) {
+        if (strcmp(reg, q[i]) == 0) {
+            if (bytes == 1) return b[i];
+            if (bytes == 2) return w[i];
+            if (bytes == 4) return d[i];
+            return q[i];
+        }
+    }
+    return reg;
+}
+
+static void emit_byte_swap(FILE *out, const char *reg, int bytes)
+{
+    if (bytes == 2) {
+        fprintf(out, "    rol %s, 8\n", reg_of_size(reg, 2));
+    } else if (bytes == 4) {
+        fprintf(out, "    bswap %s\n", reg_of_size(reg, 4));
+    } else if (bytes >= 8) {
+        fprintf(out, "    bswap %s\n", reg_of_size(reg, 8));
+    }
+}
+
+/* Stack frame (after "push rbp"):
+ *   [rbp-8], [rbp-16], ... are compiler-assigned slots.
+ * Each scope allocates its own slots with "sub rsp, N" (N a multiple of 16)
+ * and releases them with "add rsp, N" just before its closing brace.
+ * Arena scopes additionally inject munmap and zero the arena slots.
+ * Register-bound variables live in their physical register and use no slot. */
+
+static size_t slot_offset(size_t slot)
+{
+    return 8 * (slot + 1);
+}
+
+static void emit_expr(FILE *out, const Expr *expr, const char *reg)
+{
+    switch (expr->kind) {
+    case EXPR_INT:
+        fprintf(out, "    mov %s, %lld\n", reg, expr->int_value);
+        break;
+
+    case EXPR_STRING:
+        fprintf(out, "    lea %s, [rel str_%zu]\n", reg, expr->string_index);
+        break;
+
+    case EXPR_IDENT:
+    case EXPR_MOVE:
+        if (expr->reg_name != NULL) {
+            if (strcmp(reg, expr->reg_name) != 0) {
+                fprintf(out, "    mov %s, %s\n", reg, expr->reg_name);
+            }
+        } else {
+            fprintf(out, "    mov %s, [rbp-%zu]\n", reg, slot_offset(expr->slot));
+        }
+        if (expr->type != TYPE_PTR && endian_needs_swap(expr->endian, expr->width)) {
+            emit_byte_swap(out, reg, width_bytes(expr->width));
+        }
+        break;
+
+    case EXPR_INDEX:
+        emit_expr(out, expr->sub, "rdx"); /* index */
+        fprintf(out, "    mov r11, [rbp-%zu]\n", slot_offset(expr->slot));
+        fprintf(out, "    add r11, rdx\n");
+        if (expr->elem_size == 2) {
+            fprintf(out, "    movzx %s, word [r11]\n", reg);
+        } else if (expr->elem_size == 4) {
+            fprintf(out, "    mov %s, dword [r11]\n", reg_of_size(reg, 4));
+        } else if (expr->elem_size == 8) {
+            fprintf(out, "    mov %s, qword [r11]\n", reg);
+        } else {
+            fprintf(out, "    movzx %s, byte [r11]\n", reg);
+        }
+        if (endian_needs_swap(expr->endian, expr->elem_size * 8)) {
+            emit_byte_swap(out, reg, expr->elem_size);
+        }
+        break;
+
+    case EXPR_ALLOC:
+        emit_expr(out, expr->sub, "rdx");                  /* requested size */
+        fprintf(out, "    mov rax, [rbp-%zu]\n", slot_offset(expr->used_slot));
+        fprintf(out, "    mov rcx, rax\n");                /* old used offset */
+        fprintf(out, "    add rax, rdx\n");                /* new used offset */
+        fprintf(out, "    cmp rax, %lld\n", expr->capacity);
+        fprintf(out, "    ja ess_arena_overflow\n");
+        fprintf(out, "    mov [rbp-%zu], rax\n", slot_offset(expr->used_slot));
+        fprintf(out, "    mov rax, [rbp-%zu]\n", slot_offset(expr->base_slot));
+        fprintf(out, "    add rax, rcx\n");                /* base + old used */
+        if (strcmp(reg, "rax") != 0) {
+            fprintf(out, "    mov %s, rax\n", reg);
+        }
+        break;
+
+    case EXPR_BINARY:
+        emit_expr(out, expr->sub, "rax");                  /* left */
+        fprintf(out, "    push rax\n");
+        emit_expr(out, expr->right, "rax");                /* right */
+        fprintf(out, "    mov r11, rax\n");
+        fprintf(out, "    pop rax\n");
+        if (expr->op == BINOP_ADD) {
+            fprintf(out, "    add rax, r11\n");
+        } else if (expr->op == BINOP_SUB) {
+            fprintf(out, "    sub rax, r11\n");
+        } else if (expr->op == BINOP_MUL) {
+            fprintf(out, "    imul rax, r11\n");
+        } else if (expr->op == BINOP_DIV || expr->op == BINOP_MOD) {
+            fprintf(out, "    xor edx, edx\n");
+            fprintf(out, "    div r11\n");
+            if (expr->op == BINOP_MOD) {
+                fprintf(out, "    mov rax, rdx\n");
+            }
+        } else if (expr->op == BINOP_SHL || expr->op == BINOP_SHR) {
+            fprintf(out, "    mov rcx, r11\n");
+            fprintf(out, "    %s rax, cl\n",
+                    expr->op == BINOP_SHL ? "shl" : "shr");
+        } else if (expr->op == BINOP_AND) {
+            fprintf(out, "    and rax, r11\n");
+        } else if (expr->op == BINOP_OR) {
+            fprintf(out, "    or rax, r11\n");
+        } else if (expr->op == BINOP_XOR) {
+            fprintf(out, "    xor rax, r11\n");
+        } else {
+            const char *set = NULL;
+            switch (expr->op) {
+            case BINOP_EQ: set = "sete"; break;
+            case BINOP_NE: set = "setne"; break;
+            case BINOP_LT: set = "setl"; break;
+            case BINOP_LE: set = "setle"; break;
+            case BINOP_GT: set = "setg"; break;
+            case BINOP_GE: set = "setge"; break;
+            default: break;
+            }
+            fprintf(out, "    cmp rax, r11\n");
+            fprintf(out, "    %s al\n", set != NULL ? set : "sete");
+            fprintf(out, "    movzx rax, al\n");
+        }
+        if (strcmp(reg, "rax") != 0) {
+            fprintf(out, "    mov %s, rax\n", reg);
+        }
+        break;
+
+    case EXPR_BITPACK: {
+        const BitStruct *layout = expr->layout;
+        size_t value_index = 0;
+        size_t cursor = 0; /* bits consumed from the low (little) or high end */
+        size_t i;
+        int big = expr->endian == ENDIAN_BIG;
+
+        fprintf(out, "    mov rax, 0\n");
+        if (layout == NULL) {
+            break;
+        }
+        for (i = 0; i < layout->field_count; ++i) {
+            const BitField *field = &layout->fields[i];
+            size_t shift;
+            if (field->is_pad) {
+                cursor += (size_t)field->width; /* zero-filled padding */
+                continue;
+            }
+            if (value_index >= expr->item_count) {
+                break;
+            }
+            shift = big
+                ? (size_t)layout->total_bits - cursor - (size_t)field->width
+                : cursor;
+            fprintf(out, "    push rax\n");
+            emit_expr(out, expr->items[value_index], "r11");
+            if (field->width < 64) {
+                fprintf(out, "    mov rdx, 0x%llX\n",
+                        (unsigned long long)((1ULL << field->width) - 1ULL));
+                fprintf(out, "    and r11, rdx\n");
+            }
+            if (shift > 0) {
+                fprintf(out, "    shl r11, %zu\n", shift);
+            }
+            fprintf(out, "    pop rax\n");
+            fprintf(out, "    or rax, r11\n");
+            cursor += (size_t)field->width;
+            ++value_index;
+        }
+        if (strcmp(reg, "rax") != 0) {
+            fprintf(out, "    mov %s, rax\n", reg);
+        }
+        break;
+    }
+
+    case EXPR_BUILTIN:
+        if (strcmp(expr->name, "argc") == 0) {
+            fprintf(out, "    mov rax, [rel ess_argc]\n");
+        } else if (strcmp(expr->name, "argv") == 0) {
+            emit_expr(out, expr->args[0], "rdx");
+            fprintf(out, "    mov rax, [rel ess_argv]\n");
+            fprintf(out, "    mov rax, [rax + rdx*8]\n");
+        } else if (strcmp(expr->name, "sys_open") == 0) {
+            emit_expr(out, expr->args[0], "rdi");
+            emit_expr(out, expr->args[1], "rsi");
+            fprintf(out, "    call ess_sys_open\n");
+        } else if (strcmp(expr->name, "sys_read") == 0) {
+            emit_expr(out, expr->args[0], "rdi");
+            emit_expr(out, expr->args[1], "rsi");
+            emit_expr(out, expr->args[2], "rdx");
+            fprintf(out, "    call ess_sys_read\n");
+        } else if (strcmp(expr->name, "sys_run") == 0) {
+            emit_expr(out, expr->args[0], "rdi");
+            fprintf(out, "    call ess_sys_run\n");
+        } else if (strcmp(expr->name, "sys_close") == 0) {
+            emit_expr(out, expr->args[0], "rdi");
+            fprintf(out, "    call ess_sys_close\n");
+        } else if (strcmp(expr->name, "sys_socket") == 0) {
+            emit_expr(out, expr->args[0], "rdi");
+            emit_expr(out, expr->args[1], "rsi");
+            emit_expr(out, expr->args[2], "rdx");
+            fprintf(out, "    call ess_sys_socket\n");
+        } else if (strcmp(expr->name, "sys_bind") == 0) {
+            emit_expr(out, expr->args[0], "rdi");
+            emit_expr(out, expr->args[1], "rsi");
+            emit_expr(out, expr->args[2], "rdx");
+            fprintf(out, "    call ess_sys_bind\n");
+        } else if (strcmp(expr->name, "sys_listen") == 0) {
+            emit_expr(out, expr->args[0], "rdi");
+            emit_expr(out, expr->args[1], "rsi");
+            fprintf(out, "    call ess_sys_listen\n");
+        } else if (strcmp(expr->name, "sys_accept") == 0) {
+            emit_expr(out, expr->args[0], "rdi");
+            emit_expr(out, expr->args[1], "rsi");
+            emit_expr(out, expr->args[2], "rdx");
+            fprintf(out, "    call ess_sys_accept\n");
+        } else if (strcmp(expr->name, "sys_setsockopt") == 0) {
+            emit_expr(out, expr->args[0], "rdi");
+            emit_expr(out, expr->args[1], "rsi");
+            emit_expr(out, expr->args[2], "rdx");
+            emit_expr(out, expr->args[3], "r10");
+            emit_expr(out, expr->args[4], "r8");
+            fprintf(out, "    call ess_sys_setsockopt\n");
+        } else if (strcmp(expr->name, "rdtsc") == 0) {
+            fprintf(out, "    rdtsc\n");
+            fprintf(out, "    shl rdx, 32\n");
+            fprintf(out, "    or rax, rdx\n");
+        }
+        if (strcmp(reg, "rax") != 0) {
+            fprintf(out, "    mov %s, rax\n", reg);
+        }
+        break;
+    }
+}
+
+static void emit_epilogue(FILE *out)
+{
+    fprintf(out, "    mov rsp, rbp\n");
+    fprintf(out, "    pop rbp\n");
+    fprintf(out, "    ret\n");
+}
+
+static int is_comparison(int op)
+{
+    return op == BINOP_EQ || op == BINOP_NE || op == BINOP_LT ||
+           op == BINOP_LE || op == BINOP_GT || op == BINOP_GE;
+}
+
+/* Emits a branch to label when cond is false. */
+static void emit_branch_false(FILE *out, const Expr *cond, const char *label)
+{
+    if (cond->kind == EXPR_BINARY && is_comparison(cond->op)) {
+        const char *jump = NULL;
+        switch (cond->op) {
+        case BINOP_EQ: jump = "jne"; break;
+        case BINOP_NE: jump = "je"; break;
+        case BINOP_LT: jump = "jge"; break;
+        case BINOP_LE: jump = "jg"; break;
+        case BINOP_GT: jump = "jle"; break;
+        case BINOP_GE: jump = "jl"; break;
+        default: break;
+        }
+        emit_expr(out, cond->sub, "rax");
+        fprintf(out, "    push rax\n");
+        emit_expr(out, cond->right, "rax");
+        fprintf(out, "    mov r11, rax\n");
+        fprintf(out, "    pop rax\n");
+        fprintf(out, "    cmp rax, r11\n");
+        fprintf(out, "    %s %s\n", jump != NULL ? jump : "jmp", label);
+    } else {
+        emit_expr(out, cond, "rax");
+        fprintf(out, "    test rax, rax\n");
+        fprintf(out, "    jz %s\n", label);
+    }
+}
+
+static void emit_stmt(FILE *out, const Stmt *stmt)
+{
+    static const char *arg_regs[3] = { "rdi", "rsi", "rdx" };
+    size_t i;
+
+    switch (stmt->kind) {
+    case STMT_LET:
+        emit_expr(out, &stmt->value, "rax");
+        if (stmt->type != TYPE_PTR && endian_needs_swap(stmt->endian, stmt->width)) {
+            emit_byte_swap(out, "rax", width_bytes(stmt->width));
+        }
+        fprintf(out, "    mov [rbp-%zu], rax\n", slot_offset(stmt->slot));
+        break;
+
+    case STMT_REG:
+        emit_expr(out, &stmt->value, stmt->reg_name);
+        if (stmt->type != TYPE_PTR && endian_needs_swap(stmt->endian, stmt->width)) {
+            emit_byte_swap(out, stmt->reg_name, width_bytes(stmt->width));
+        }
+        break;
+
+    case STMT_ASSIGN: {
+        const char *target = stmt->reg_name != NULL ? stmt->reg_name : "rax";
+        emit_expr(out, &stmt->value, target);
+        if (stmt->type != TYPE_PTR && endian_needs_swap(stmt->endian, stmt->width)) {
+            emit_byte_swap(out, target, width_bytes(stmt->width));
+        }
+        if (stmt->reg_name == NULL) {
+            fprintf(out, "    mov [rbp-%zu], rax\n", slot_offset(stmt->slot));
+        }
+        break;
+    }
+
+    case STMT_INDEX_SET:
+        emit_expr(out, &stmt->index, "r10"); /* survives value evaluation */
+        emit_expr(out, &stmt->value, "rax");
+        if (endian_needs_swap(stmt->endian, stmt->elem_size * 8)) {
+            emit_byte_swap(out, "rax", stmt->elem_size);
+        }
+        fprintf(out, "    mov rdx, [rbp-%zu]\n", slot_offset(stmt->slot));
+        fprintf(out, "    add rdx, r10\n");
+        if (stmt->elem_size == 2) {
+            fprintf(out, "    mov [rdx], ax\n");
+        } else if (stmt->elem_size == 4) {
+            fprintf(out, "    mov [rdx], eax\n");
+        } else if (stmt->elem_size == 8) {
+            fprintf(out, "    mov [rdx], rax\n");
+        } else {
+            fprintf(out, "    mov [rdx], al\n");
+        }
+        break;
+
+    case STMT_RAW:
+        /* Direct machine bytes, emitted verbatim into the instruction stream. */
+        for (i = 0; i < stmt->byte_count; ++i) {
+            fprintf(out, "    db 0x%02X\n",
+                    (unsigned int)stmt->bytes[i].int_value);
+        }
+        break;
+
+    case STMT_ASM:
+        for (i = 0; i < stmt->asm_count; ++i) {
+            fprintf(out, "    %s\n", stmt->asm_lines[i]);
+        }
+        break;
+
+    case STMT_CALL: {
+        const char *helper = "ess_sys_write";
+        if (strcmp(stmt->name, "send_buffer") == 0) {
+            /* Phase 3 ownership sink: consumes the value, emits no code. */
+            fprintf(out, "    ; send_buffer consumed ownership\n");
+            break;
+        }
+        if (strcmp(stmt->name, "sys_open") == 0) helper = "ess_sys_open";
+        else if (strcmp(stmt->name, "sys_read") == 0) helper = "ess_sys_read";
+        else if (strcmp(stmt->name, "sys_close") == 0) helper = "ess_sys_close";
+        else if (strcmp(stmt->name, "sys_run") == 0) helper = "ess_sys_run";
+        for (i = 0; i < stmt->arg_count && i < 3; ++i) {
+            emit_expr(out, &stmt->args[i], arg_regs[i]);
+        }
+        fprintf(out, "    call %s\n", helper);
+        break;
+    }
+
+    case STMT_RET:
+        emit_expr(out, &stmt->value, "rax");
+        emit_epilogue(out);
+        break;
+
+    case STMT_BLOCK:
+        if (stmt->stack_bytes > 0) {
+            fprintf(out, "    sub rsp, %zu\n", stmt->stack_bytes);
+        }
+        for (i = 0; i < stmt->body_count; ++i) {
+            emit_stmt(out, &stmt->body[i]);
+        }
+        if (stmt->stack_bytes > 0) {
+            fprintf(out, "    add rsp, %zu\n", stmt->stack_bytes); /* scope exit */
+        }
+        break;
+
+    case STMT_ARENA:
+        fprintf(out, "    sub rsp, %zu\n", stmt->stack_bytes);
+        fprintf(out, "    mov rdi, %lld\n", stmt->capacity);
+        fprintf(out, "    call ess_arena_create\n");
+        fprintf(out, "    mov [rbp-%zu], rax\n", slot_offset(stmt->base_slot));
+        fprintf(out, "    mov qword [rbp-%zu], 0\n", slot_offset(stmt->used_slot));
+        for (i = 0; i < stmt->body_count; ++i) {
+            emit_stmt(out, &stmt->body[i]);
+        }
+        /* Automatic cleanup injected immediately before the arena scope ends. */
+        fprintf(out, "    mov rdi, [rbp-%zu]\n", slot_offset(stmt->base_slot));
+        fprintf(out, "    mov rsi, %lld\n", stmt->capacity);
+        fprintf(out, "    call ess_arena_destroy\n");
+        fprintf(out, "    mov qword [rbp-%zu], 0\n", slot_offset(stmt->base_slot));
+        fprintf(out, "    mov qword [rbp-%zu], 0\n", slot_offset(stmt->used_slot));
+        fprintf(out, "    add rsp, %zu\n", stmt->stack_bytes);
+        break;
+
+    case STMT_IF: {
+        unsigned long id = ++label_counter;
+        char otherwise[32];
+        char end[32];
+        snprintf(otherwise, sizeof(otherwise), ".if_else_%lu", id);
+        snprintf(end, sizeof(end), ".if_end_%lu", id);
+        emit_branch_false(out, &stmt->cond, stmt->else_count > 0 ? otherwise : end);
+        if (stmt->then_stack_bytes > 0) {
+            fprintf(out, "    sub rsp, %zu\n", stmt->then_stack_bytes);
+        }
+        for (i = 0; i < stmt->body_count; ++i) {
+            emit_stmt(out, &stmt->body[i]);
+        }
+        if (stmt->then_stack_bytes > 0) {
+            fprintf(out, "    add rsp, %zu\n", stmt->then_stack_bytes);
+        }
+        if (stmt->else_count > 0) {
+            fprintf(out, "    jmp %s\n", end);
+            fprintf(out, "%s:\n", otherwise);
+            if (stmt->else_stack_bytes > 0) {
+                fprintf(out, "    sub rsp, %zu\n", stmt->else_stack_bytes);
+            }
+            for (i = 0; i < stmt->else_count; ++i) {
+                emit_stmt(out, &stmt->else_body[i]);
+            }
+            if (stmt->else_stack_bytes > 0) {
+                fprintf(out, "    add rsp, %zu\n", stmt->else_stack_bytes);
+            }
+        }
+        fprintf(out, "%s:\n", end);
+        break;
+    }
+
+    case STMT_WHILE: {
+        unsigned long id = ++label_counter;
+        char start[32];
+        char end[32];
+        snprintf(start, sizeof(start), ".while_%lu", id);
+        snprintf(end, sizeof(end), ".while_end_%lu", id);
+        fprintf(out, "%s:\n", start);
+        emit_branch_false(out, &stmt->cond, end);
+        if (stmt->stack_bytes > 0) {
+            fprintf(out, "    sub rsp, %zu\n", stmt->stack_bytes);
+        }
+        for (i = 0; i < stmt->body_count; ++i) {
+            emit_stmt(out, &stmt->body[i]);
+        }
+        if (stmt->stack_bytes > 0) {
+            fprintf(out, "    add rsp, %zu\n", stmt->stack_bytes);
+        }
+        fprintf(out, "    jmp %s\n", start);
+        fprintf(out, "%s:\n", end);
+        break;
+    }
+    }
+}
+
+static void emit_function(FILE *out, const Function *function)
+{
+    size_t i;
+
+    fprintf(out, "%s:\n", function->name);
+    fprintf(out, "    push rbp\n");
+    fprintf(out, "    mov rbp, rsp\n");
+    if (function->stack_bytes > 0) {
+        fprintf(out, "    sub rsp, %zu\n", function->stack_bytes);
+    }
+    for (i = 0; i < function->body_count; ++i) {
+        emit_stmt(out, &function->body[i]);
+    }
+    fprintf(out, "    mov rax, 0\n");
+    emit_epilogue(out);
+}
+
+static void emit_strings(FILE *out, const Program *program)
+{
+    size_t i;
+
+    fprintf(out, "section .rodata\n");
+    for (i = 0; i < program->string_count; ++i) {
+        const StringLiteral *string = &program->strings[i];
+        size_t j;
+
+        fprintf(out, "str_%zu: ", i);
+        if (string->length == 0) {
+            fprintf(out, "db 0x00\n");
+            continue;
+        }
+        for (j = 0; j < string->length; ++j) {
+            if (j % 16 == 0) {
+                fprintf(out, "%s0x%02X", j == 0 ? "db " : "\n    db ",
+                        (unsigned char)string->bytes[j]);
+            } else {
+                fprintf(out, ", 0x%02X", (unsigned char)string->bytes[j]);
+            }
+        }
+        fprintf(out, ", 0x00\n"); /* builtins such as sys_run need a C string */
+    }
+}
+
+int codegen_x86_64(FILE *out, const Program *program, char *err, size_t err_size)
+{
+    size_t i;
+
+    (void)err;
+    (void)err_size;
+
+    label_counter = 0;
+    fprintf(out, "; Generated by essc -- E// x86-64 backend\n");
+    fprintf(out, "default rel\n\n");
+
+    emit_strings(out, program);
+    fprintf(out, "\nsection .text\n");
+
+    platform_emit_program_entry(out, "main");
+    fprintf(out, "\n");
+
+    for (i = 0; i < program->function_count; ++i) {
+        emit_function(out, &program->functions[i]);
+        fprintf(out, "\n");
+    }
+
+    platform_emit_exit_helper(out);
+    fprintf(out, "\n");
+    platform_emit_write_helper(out);
+    fprintf(out, "\n");
+    platform_emit_io_helpers(out);
+    fprintf(out, "\n");
+    platform_emit_net_helpers(out);
+    fprintf(out, "\n");
+    platform_emit_process_helpers(out);
+    fprintf(out, "\n");
+    platform_emit_arena_helpers(out);
+    return 1;
+}

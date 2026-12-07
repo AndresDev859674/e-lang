@@ -1,0 +1,10 @@
+// Single-line comment
+fn main() -> u64 {
+    let msg: ptr<u8> = "Hello World!\n";
+    let len: u64 = 13;
+
+    // Platform-abstracted syscall or built-in write
+    sys_write(1, msg, len);
+
+    ret 0;
+}

@@ -1,0 +1,262 @@
+#include "analyzer.h"
+#include "ast.h"
+#include "bytecode.h"
+#include "codegen_bytecode.h"
+#include "codegen_x86_64.h"
+#include "common.h"
+#include "lexer.h"
+#include "parser.h"
+#include "platform.h"
+#include "vm.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void usage(FILE *stream)
+{
+    fprintf(stream,
+            "usage: essc <input.ess> [-o output] [--endian=little|big] "
+            "[--emit-asm | --emit-bytecode | --vm]\n");
+}
+
+static char *read_source(const char *path, size_t *out_length)
+{
+    FILE *file = fopen(path, "rb");
+    char *source;
+    long length;
+
+    if (file == NULL) {
+        fprintf(stderr, "essc: cannot open '%s'\n", path);
+        return NULL;
+    }
+    if (fseek(file, 0, SEEK_END) != 0 || (length = ftell(file)) < 0 ||
+        fseek(file, 0, SEEK_SET) != 0) {
+        fprintf(stderr, "essc: cannot determine size of '%s'\n", path);
+        fclose(file);
+        return NULL;
+    }
+    source = (char *)ess_malloc((size_t)length + 1);
+    if (fread(source, 1, (size_t)length, file) != (size_t)length) {
+        fprintf(stderr, "essc: cannot read '%s'\n", path);
+        free(source);
+        fclose(file);
+        return NULL;
+    }
+    source[length] = '\0';
+    fclose(file);
+    *out_length = (size_t)length;
+    return source;
+}
+
+static char *default_output(const char *input, const char *extension)
+{
+    size_t length = strlen(input);
+    size_t stem = length >= 4 ? length - 4 : length;
+    size_t size = stem + strlen(extension) + 1;
+    char *result;
+
+    if (length < 4 || strcmp(input + length - 4, ".ess") != 0) {
+        return NULL;
+    }
+    result = (char *)ess_malloc(size);
+    memcpy(result, input, stem);
+    memcpy(result + stem, extension, strlen(extension) + 1);
+    return result;
+}
+
+static char *with_suffix(const char *path, const char *suffix)
+{
+    size_t length = strlen(path) + strlen(suffix) + 1;
+    char *result = (char *)ess_malloc(length);
+    snprintf(result, length, "%s%s", path, suffix);
+    return result;
+}
+
+int main(int argc, char **argv)
+{
+    const char *input = NULL;
+    const char *output_option = NULL;
+    int keep_asm = 0;
+    int emit_bytecode = 0;
+    int vm_mode = 0;
+    int default_endian = ENDIAN_LITTLE;
+    char *source;
+    char *output;
+    char *asm_path;
+    char *obj_path;
+    size_t source_length;
+    int i;
+    char err[256];
+    TokenList tokens;
+    Program *program = NULL;
+    FILE *asm_file;
+    int linked;
+
+    for (i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+            usage(stdout);
+            return 0;
+        }
+        if (strcmp(argv[i], "--emit-asm") == 0) {
+            keep_asm = 1;
+        } else if (strcmp(argv[i], "--emit-bytecode") == 0) {
+            emit_bytecode = 1;
+        } else if (strcmp(argv[i], "--vm") == 0) {
+            vm_mode = 1;
+        } else if (strcmp(argv[i], "--endian=little") == 0) {
+            default_endian = ENDIAN_LITTLE;
+        } else if (strcmp(argv[i], "--endian=big") == 0) {
+            default_endian = ENDIAN_BIG;
+        } else if (strcmp(argv[i], "--endian") == 0) {
+            if (++i >= argc) {
+                fprintf(stderr, "essc: --endian needs 'little' or 'big'\n");
+                return 1;
+            }
+            if (strcmp(argv[i], "little") == 0) {
+                default_endian = ENDIAN_LITTLE;
+            } else if (strcmp(argv[i], "big") == 0) {
+                default_endian = ENDIAN_BIG;
+            } else {
+                fprintf(stderr, "essc: unknown endian '%s'\n", argv[i]);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "-o") == 0) {
+            if (++i >= argc) {
+                usage(stderr);
+                return 1;
+            }
+            output_option = argv[i];
+        } else if (argv[i][0] == '-') {
+            fprintf(stderr, "essc: unknown option '%s'\n", argv[i]);
+            usage(stderr);
+            return 1;
+        } else if (input == NULL) {
+            input = argv[i];
+        } else {
+            fprintf(stderr, "essc: too many input files\n");
+            usage(stderr);
+            return 1;
+        }
+    }
+
+    if (input == NULL) {
+        usage(stderr);
+        return 1;
+    }
+    if (strlen(input) < 4 || strcmp(input + strlen(input) - 4, ".ess") != 0) {
+        fprintf(stderr, "essc: input must be a .ess file ('%s')\n", input);
+        return 1;
+    }
+
+    output = output_option != NULL
+        ? ess_strndup(output_option, strlen(output_option))
+        : default_output(input, emit_bytecode ? ".essb" : "");
+    if (output == NULL) {
+        fprintf(stderr, "essc: cannot derive an output name from '%s'\n", input);
+        return 1;
+    }
+
+    source = read_source(input, &source_length);
+    if (source == NULL) {
+        free(output);
+        return 1;
+    }
+    (void)source_length;
+
+    if (!lexer_tokenize(source, &tokens, err, sizeof(err))) {
+        fprintf(stderr, "essc: %s: %s\n", input, err);
+        goto fail;
+    }
+    if (!parser_parse(tokens.items, tokens.count, &program, err, sizeof(err))) {
+        fprintf(stderr, "essc: %s: %s\n", input, err);
+        goto fail;
+    }
+    program->default_endian = default_endian;
+    if (!analyzer_analyze(program, err, sizeof(err))) {
+        fprintf(stderr, "essc: %s: %s\n", input, err);
+        goto fail;
+    }
+
+    if (vm_mode || emit_bytecode) {
+        Bytecode bc;
+        int status = 0;
+
+        bytecode_new(&bc);
+        if (!codegen_bytecode(&bc, program, err, sizeof(err))) {
+            fprintf(stderr, "essc: %s\n", err);
+            bytecode_free(&bc);
+            goto fail;
+        }
+        if (emit_bytecode && !bytecode_write(&bc, output, err, sizeof(err))) {
+            fprintf(stderr, "essc: %s\n", err);
+            bytecode_free(&bc);
+            goto fail;
+        }
+        if (vm_mode && !vm_run(&bc, &status, err, sizeof(err))) {
+            fprintf(stderr, "essc: %s\n", err);
+            bytecode_free(&bc);
+            goto fail;
+        }
+        bytecode_free(&bc);
+        ast_free_program(program);
+        lexer_free(&tokens);
+        free(source);
+        free(output);
+        return status;
+    }
+
+    asm_path = with_suffix(output, ".asm");
+    obj_path = with_suffix(output, ".o");
+    asm_file = fopen(asm_path, "w");
+    if (asm_file == NULL) {
+        fprintf(stderr, "essc: cannot write '%s'\n", asm_path);
+        free(obj_path);
+        free(asm_path);
+        goto fail;
+    }
+    if (!codegen_x86_64(asm_file, program, err, sizeof(err))) {
+        fprintf(stderr, "essc: %s\n", err);
+        fclose(asm_file);
+        free(obj_path);
+        free(asm_path);
+        goto fail;
+    }
+    if (fclose(asm_file) != 0) {
+        fprintf(stderr, "essc: cannot write '%s'\n", asm_path);
+        free(obj_path);
+        free(asm_path);
+        goto fail;
+    }
+
+    linked = platform_assemble_and_link(asm_path, obj_path, output);
+    if (linked) {
+        if (!keep_asm) {
+            remove(asm_path);
+        }
+        remove(obj_path);
+    } else {
+        fprintf(stderr, "essc: generated assembly kept at '%s' for debugging\n", asm_path);
+    }
+    free(obj_path);
+    free(asm_path);
+
+    if (!linked) {
+        goto fail;
+    }
+
+    ast_free_program(program);
+    lexer_free(&tokens);
+    free(source);
+    free(output);
+    return 0;
+
+fail:
+    if (program != NULL) {
+        ast_free_program(program);
+    }
+    lexer_free(&tokens);
+    free(source);
+    free(output);
+    return 1;
+}

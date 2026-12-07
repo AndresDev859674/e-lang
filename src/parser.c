@@ -1,0 +1,992 @@
+#include "parser.h"
+
+#include "common.h"
+
+#include <ctype.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    const Token *tokens;
+    size_t count;
+    size_t pos;
+    Program *program;
+    char error[256];
+} Parser;
+
+static const Token *peek(const Parser *p)
+{
+    return &p->tokens[p->pos];
+}
+
+static void set_error(Parser *p, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(p->error, sizeof(p->error), fmt, ap);
+    va_end(ap);
+}
+
+static void free_expr(Expr *expr)
+{
+    size_t i;
+    if (expr->sub != NULL) {
+        free_expr(expr->sub);
+        free(expr->sub);
+        expr->sub = NULL;
+    }
+    if (expr->right != NULL) {
+        free_expr(expr->right);
+        free(expr->right);
+        expr->right = NULL;
+    }
+    for (i = 0; i < expr->item_count; ++i) {
+        free_expr(expr->items[i]);
+        free(expr->items[i]);
+    }
+    free(expr->items);
+    for (i = 0; i < expr->arg_count; ++i) {
+        free_expr(expr->args[i]);
+        free(expr->args[i]);
+    }
+    free(expr->args);
+    if (expr->kind == EXPR_IDENT || expr->kind == EXPR_INDEX ||
+        expr->kind == EXPR_MOVE || expr->kind == EXPR_BITPACK ||
+        expr->kind == EXPR_BUILTIN) {
+        free(expr->name);
+    }
+}
+
+static void free_stmt_content(Stmt *stmt)
+{
+    size_t i;
+    free(stmt->name);
+    free(stmt->reg_name);
+    free_expr(&stmt->value);
+    free_expr(&stmt->index);
+    for (i = 0; i < stmt->arg_count; ++i) {
+        free_expr(&stmt->args[i]);
+    }
+    free(stmt->args);
+    for (i = 0; i < stmt->byte_count; ++i) {
+        free_expr(&stmt->bytes[i]);
+    }
+    free(stmt->bytes);
+    for (i = 0; i < stmt->asm_count; ++i) {
+        free(stmt->asm_lines[i]);
+    }
+    free(stmt->asm_lines);
+    for (i = 0; i < stmt->body_count; ++i) {
+        free_stmt_content(&stmt->body[i]);
+    }
+    free(stmt->body);
+    for (i = 0; i < stmt->else_count; ++i) {
+        free_stmt_content(&stmt->else_body[i]);
+    }
+    free(stmt->else_body);
+}
+
+static int expect(Parser *p, TokenKind kind, const char *what, const Token **out)
+{
+    const Token *token = peek(p);
+    if (token->kind != kind) {
+        set_error(p, "line %d: expected %s, found %s", token->line, what,
+                  token_kind_name(token->kind));
+        return 0;
+    }
+    if (out != NULL) {
+        *out = token;
+    }
+    ++p->pos;
+    return 1;
+}
+
+static int parse_type(Parser *p, EssType *out_type, int *out_width,
+                      int *out_endian)
+{
+    const Token *token = peek(p);
+    EssType inner;
+    int width;
+    int endian = ENDIAN_DEFAULT;
+
+    if (token->kind != TOK_IDENT) {
+        set_error(p, "line %d: expected type", token->line);
+        return 0;
+    }
+    if (strcmp(token->text, "u8") == 0 || strcmp(token->text, "u16") == 0 ||
+        strcmp(token->text, "u64") == 0) {
+        width = token->text[1] == '8' ? 8 : (token->text[1] == '1' ? 16 : 64);
+        *out_type = width == 8 ? TYPE_U8 : (width == 16 ? TYPE_U16 : TYPE_U64);
+        *out_width = width;
+        *out_endian = endian;
+        ++p->pos;
+        return 1;
+    }
+    if ((token->text[0] == 'b' || token->text[0] == 'l') &&
+        token->text[1] == 'e' && token->text[2] == '_') {
+        const char *digits = token->text + 3;
+        if (strcmp(digits, "u16") == 0) {
+            width = 16;
+            *out_type = TYPE_U16;
+        } else if (strcmp(digits, "u32") == 0) {
+            width = 32;
+            *out_type = TYPE_UINT;
+        } else if (strcmp(digits, "u64") == 0) {
+            width = 64;
+            *out_type = TYPE_U64;
+        } else {
+            set_error(p, "line %d: unknown type '%s'", token->line, token->text);
+            return 0;
+        }
+        *out_width = width;
+        *out_endian = token->text[0] == 'b' ? ENDIAN_BIG : ENDIAN_LITTLE;
+        ++p->pos;
+        return 1;
+    }
+    if (token->text[0] == 'u' && isdigit((unsigned char)token->text[1])) {
+        width = atoi(token->text + 1);
+        if (width < 1 || width > 64) {
+            set_error(p, "line %d: width must be 1..64", token->line);
+            return 0;
+        }
+        *out_type = TYPE_UINT;
+        *out_width = width;
+        *out_endian = endian;
+        ++p->pos;
+        return 1;
+    }
+    if (strcmp(token->text, "bin") == 0) {
+        const Token *size;
+        ++p->pos;
+        if (!expect(p, TOK_LT, "'<'", NULL) ||
+            !expect(p, TOK_INT, "bit width", &size) ||
+            !expect(p, TOK_GT, "'>'", NULL)) {
+            return 0;
+        }
+        width = (int)size->int_value;
+        if (width < 1 || width > 64) {
+            set_error(p, "line %d: width must be 1..64", token->line);
+            return 0;
+        }
+        *out_type = TYPE_BIN;
+        *out_width = width;
+        *out_endian = endian;
+        return 1;
+    }
+    if (strcmp(token->text, "ptr") == 0) {
+        ++p->pos;
+        if (!expect(p, TOK_LT, "'<'", NULL)) {
+            return 0;
+        }
+        if (!parse_type(p, &inner, &width, &endian)) {
+            return 0;
+        }
+        if ((inner != TYPE_U8 && inner != TYPE_U16 && inner != TYPE_UINT &&
+             inner != TYPE_U64) ||
+            (width != 8 && width != 16 && width != 32 && width != 64)) {
+            set_error(p, "line %d: pointer target must be u8/u16/u32/u64", token->line);
+            return 0;
+        }
+        if (!expect(p, TOK_GT, "'>'", NULL)) {
+            return 0;
+        }
+        *out_type = TYPE_PTR;
+        *out_width = width;
+        *out_endian = endian;
+        return 1;
+    }
+    set_error(p, "line %d: unknown type '%s'", token->line, token->text);
+    return 0;
+}
+
+static int add_pack_item(Expr *expr, Expr *item)
+{
+    expr->items = (Expr **)ess_realloc(expr->items, (expr->item_count + 1) * sizeof(*expr->items));
+    expr->items[expr->item_count++] = item;
+    return 1;
+}
+
+/* Returns the required argument count, or -1 for a non-builtin name. */
+static int builtin_argc(const char *name)
+{
+    if (strcmp(name, "argc") == 0) return 0;
+    if (strcmp(name, "argv") == 0) return 1;
+    if (strcmp(name, "sys_open") == 0) return 2;
+    if (strcmp(name, "sys_read") == 0) return 3;
+    if (strcmp(name, "sys_close") == 0) return 1;
+    if (strcmp(name, "sys_run") == 0) return 1;
+    if (strcmp(name, "sys_socket") == 0) return 3;
+    if (strcmp(name, "sys_bind") == 0) return 3;
+    if (strcmp(name, "sys_listen") == 0) return 2;
+    if (strcmp(name, "sys_accept") == 0) return 3;
+    if (strcmp(name, "sys_setsockopt") == 0) return 5;
+    if (strcmp(name, "rdtsc") == 0) return 0;
+    return -1;
+}
+
+static int add_call_arg(Expr *expr, Expr *arg)
+{
+    expr->args = (Expr **)ess_realloc(expr->args,
+                                      (expr->arg_count + 1) * sizeof(*expr->args));
+    expr->args[expr->arg_count++] = arg;
+    return 1;
+}
+
+static int parse_expr(Parser *p, Expr *out);
+
+static int parse_primary(Parser *p, Expr *out)
+{
+    const Token *token = peek(p);
+    Expr *sub;
+
+    memset(out, 0, sizeof(*out));
+    out->line = token->line;
+    out->arena_id = -1;
+
+    if (token->kind == TOK_MOVE) {
+        const Token *name;
+        ++p->pos;
+        if (!expect(p, TOK_IDENT, "name after 'move'", &name)) {
+            return 0;
+        }
+        out->kind = EXPR_MOVE;
+        out->name = ess_strndup(name->text, strlen(name->text));
+        return 1;
+    }
+    if (token->kind == TOK_IDENT && p->pos + 1 < p->count &&
+        p->tokens[p->pos + 1].kind == TOK_LPAREN) {
+        int expected = builtin_argc(token->text);
+        if (expected >= 0) {
+            int i;
+            ++p->pos; /* name */
+            ++p->pos; /* '(' */
+            out->kind = EXPR_BUILTIN;
+            out->name = ess_strndup(token->text, strlen(token->text));
+            for (i = 0; i < expected; ++i) {
+                Expr *arg = (Expr *)ess_malloc(sizeof(*arg));
+                if (!parse_expr(p, arg) ||
+                    (i + 1 < expected ? peek(p)->kind != TOK_COMMA : 0)) {
+                    free_expr(arg);
+                    free(arg);
+                    free_expr(out);
+                    return 0;
+                }
+                if (i + 1 < expected) {
+                    ++p->pos;
+                }
+                add_call_arg(out, arg);
+            }
+            if (!expect(p, TOK_RPAREN, "')' after builtin call", NULL)) {
+                free_expr(out);
+                return 0;
+            }
+            return 1;
+        }
+    }
+
+    if (token->kind == TOK_LPAREN) {
+        ++p->pos;
+        if (!parse_expr(p, out) ||
+            !expect(p, TOK_RPAREN, "')' after expression", NULL)) {
+            free_expr(out);
+            return 0;
+        }
+        return 1;
+    }
+
+    if (token->kind == TOK_INT) {
+        out->kind = EXPR_INT;
+        out->int_value = token->int_value;
+        ++p->pos;
+        return 1;
+    }
+    if (token->kind == TOK_STR) {
+        out->kind = EXPR_STRING;
+        out->string_index = ast_add_string(p->program, token->str, token->str_len);
+        ++p->pos;
+        return 1;
+    }
+    if (token->kind == TOK_IDENT) {
+        if (strcmp(token->text, "alloc") == 0 && p->pos + 1 < p->count &&
+            p->tokens[p->pos + 1].kind == TOK_LPAREN) {
+            out->kind = EXPR_ALLOC;
+            ++p->pos;
+            if (!expect(p, TOK_LPAREN, "'(' after 'alloc'", NULL)) {
+                return 0;
+            }
+            sub = (Expr *)ess_malloc(sizeof(*sub));
+            if (!parse_primary(p, sub) || !expect(p, TOK_RPAREN, "')' after alloc size", NULL)) {
+                free_expr(sub);
+                free(sub);
+                return 0;
+            }
+            out->sub = sub;
+            return 1;
+        }
+        if (strcmp(token->text, "bitpack") == 0 && p->pos + 1 < p->count &&
+            p->tokens[p->pos + 1].kind == TOK_LPAREN) {
+            const Token *name;
+            Expr *arg;
+            out->kind = EXPR_BITPACK;
+            ++p->pos;
+            if (!expect(p, TOK_LPAREN, "'(' after 'bitpack'", NULL) ||
+                !expect(p, TOK_IDENT, "bitstruct name", &name)) {
+                return 0;
+            }
+            out->name = ess_strndup(name->text, strlen(name->text));
+            if (!expect(p, TOK_COMMA, "',' after bitstruct name", NULL)) {
+                return 0;
+            }
+            if (peek(p)->kind != TOK_RPAREN) {
+                for (;;) {
+                    arg = (Expr *)ess_malloc(sizeof(*arg));
+                    if (!parse_primary(p, arg)) {
+                        free(arg);
+                        return 0;
+                    }
+                    add_pack_item(out, arg);
+                    if (peek(p)->kind != TOK_COMMA) {
+                        break;
+                    }
+                    ++p->pos;
+                }
+            }
+            if (!expect(p, TOK_RPAREN, "')' after bitpack arguments", NULL)) {
+                return 0;
+            }
+            return 1;
+        }
+        out->kind = EXPR_IDENT;
+        out->name = ess_strndup(token->text, strlen(token->text));
+        ++p->pos;
+        if (peek(p)->kind == TOK_LBRACKET) {
+            out->kind = EXPR_INDEX;
+            ++p->pos;
+            sub = (Expr *)ess_malloc(sizeof(*sub));
+            if (!parse_expr(p, sub) || !expect(p, TOK_RBRACKET, "']'", NULL)) {
+                free_expr(out);
+                free_expr(sub);
+                free(sub);
+                return 0;
+            }
+            out->sub = sub;
+        }
+        return 1;
+    }
+    set_error(p, "line %d: expected expression", token->line);
+    return 0;
+}
+
+typedef int (*ParseFn)(Parser *p, Expr *out);
+typedef int (*OpMap)(TokenKind kind, int *out);
+
+static int make_binary(Expr *left, int op, Expr *right, Expr *out)
+{
+    Expr bin;
+    memset(&bin, 0, sizeof(bin));
+    bin.kind = EXPR_BINARY;
+    bin.op = op;
+    bin.line = left->line;
+    bin.sub = (Expr *)ess_malloc(sizeof(*bin.sub));
+    *bin.sub = *left;
+    bin.right = right;
+    *out = bin;
+    return 1;
+}
+
+/* Left-associative binary level: parse `next`, then fold any operator that
+ * `map` recognizes into a BINARY node. */
+static int binary_level(Parser *p, Expr *out, ParseFn next, OpMap map)
+{
+    Expr left;
+    int op;
+    if (!next(p, &left)) {
+        return 0;
+    }
+    while (map(peek(p)->kind, &op)) {
+        Expr *right = (Expr *)ess_malloc(sizeof(*right));
+        ++p->pos;
+        if (!next(p, right)) {
+            free(right);
+            free_expr(&left);
+            return 0;
+        }
+        make_binary(&left, op, right, &left);
+    }
+    *out = left;
+    return 1;
+}
+
+static int mul_op(TokenKind kind, int *out)
+{
+    switch (kind) {
+    case TOK_STAR:    *out = BINOP_MUL; return 1;
+    case TOK_SLASH:   *out = BINOP_DIV; return 1;
+    case TOK_PERCENT: *out = BINOP_MOD; return 1;
+    default: return 0;
+    }
+}
+
+static int add_op(TokenKind kind, int *out)
+{
+    switch (kind) {
+    case TOK_PLUS:  *out = BINOP_ADD; return 1;
+    case TOK_MINUS: *out = BINOP_SUB; return 1;
+    default: return 0;
+    }
+}
+
+static int shift_op(TokenKind kind, int *out)
+{
+    switch (kind) {
+    case TOK_SHL: *out = BINOP_SHL; return 1;
+    case TOK_SHR: *out = BINOP_SHR; return 1;
+    default: return 0;
+    }
+}
+
+static int bitand_op(TokenKind kind, int *out)
+{
+    if (kind == TOK_AMP) { *out = BINOP_AND; return 1; }
+    return 0;
+}
+
+static int bitxor_op(TokenKind kind, int *out)
+{
+    if (kind == TOK_CARET) { *out = BINOP_XOR; return 1; }
+    return 0;
+}
+
+static int bitor_op(TokenKind kind, int *out)
+{
+    if (kind == TOK_PIPE) { *out = BINOP_OR; return 1; }
+    return 0;
+}
+
+static int comparison_op(TokenKind kind, int *out)
+{
+    switch (kind) {
+    case TOK_EQEQ: *out = BINOP_EQ; return 1;
+    case TOK_NE:   *out = BINOP_NE; return 1;
+    case TOK_LT:   *out = BINOP_LT; return 1;
+    case TOK_LE:   *out = BINOP_LE; return 1;
+    case TOK_GT:   *out = BINOP_GT; return 1;
+    case TOK_GE:   *out = BINOP_GE; return 1;
+    default: return 0;
+    }
+}
+
+static int parse_mul(Parser *p, Expr *out)
+{
+    return binary_level(p, out, parse_primary, mul_op);
+}
+
+static int parse_add(Parser *p, Expr *out)
+{
+    return binary_level(p, out, parse_mul, add_op);
+}
+
+static int parse_shift(Parser *p, Expr *out)
+{
+    return binary_level(p, out, parse_add, shift_op);
+}
+
+static int parse_bitand(Parser *p, Expr *out)
+{
+    return binary_level(p, out, parse_shift, bitand_op);
+}
+
+static int parse_bitxor(Parser *p, Expr *out)
+{
+    return binary_level(p, out, parse_bitand, bitxor_op);
+}
+
+static int parse_bitor(Parser *p, Expr *out)
+{
+    return binary_level(p, out, parse_bitxor, bitor_op);
+}
+
+static int parse_expr(Parser *p, Expr *out)
+{
+    return binary_level(p, out, parse_bitor, comparison_op);
+}
+
+static int opcode_for(const char *name, long long *out)
+{
+    static const struct {
+        const char *name;
+        long long code;
+    } table[] = {
+        { "nop", 0x90 }, { "int3", 0xCC }, { "hlt", 0xF4 },
+        { "cli", 0xFA }, { "sti", 0xFB }, { "cld", 0xFC },
+        { "std", 0xFD }, { "ret", 0xC3 }
+    };
+    size_t i;
+    for (i = 0; i < sizeof(table) / sizeof(table[0]); ++i) {
+        if (strcmp(name, table[i].name) == 0) {
+            *out = table[i].code;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int parse_stmt(Parser *p, Stmt *out);
+
+static int parse_block_body(Parser *p, Stmt *owner)
+{
+    while (peek(p)->kind != TOK_RBRACE) {
+        Stmt stmt;
+        if (peek(p)->kind == TOK_EOF) {
+            set_error(p, "line %d: expected '}'", peek(p)->line);
+            return 0;
+        }
+        if (!parse_stmt(p, &stmt)) {
+            return 0;
+        }
+        ast_add_child_stmt(owner, stmt);
+    }
+    ++p->pos;
+    return 1;
+}
+
+static int parse_stmt(Parser *p, Stmt *out)
+{
+    const Token *token = peek(p);
+    const Token *name;
+    Expr arg;
+
+    memset(out, 0, sizeof(*out));
+    out->line = token->line;
+
+    if (token->kind == TOK_LET || token->kind == TOK_REG) {
+        int is_reg = token->kind == TOK_REG;
+        const Token *var;
+        ++p->pos;
+        if (is_reg && !expect(p, TOK_IDENT, "register name", &name)) {
+            return 0;
+        }
+        if (!expect(p, TOK_IDENT, "variable name", &var)) {
+            return 0;
+        }
+        out->kind = is_reg ? STMT_REG : STMT_LET;
+        out->name = ess_strndup(var->text, strlen(var->text));
+        if (is_reg) {
+            out->reg_name = ess_strndup(name->text, strlen(name->text));
+        }
+        if (!expect(p, TOK_COLON, "':'", NULL) ||
+            !parse_type(p, &out->type, &out->width, &out->endian) ||
+            !expect(p, TOK_EQ, "'='", NULL) || !parse_expr(p, &out->value) ||
+            !expect(p, TOK_SEMI, "';'", NULL)) {
+            goto stmt_error;
+        }
+        return 1;
+    }
+
+    if (token->kind == TOK_RET) {
+        ++p->pos;
+        out->kind = STMT_RET;
+        if (!parse_expr(p, &out->value) || !expect(p, TOK_SEMI, "';'", NULL)) {
+            goto stmt_error;
+        }
+        return 1;
+    }
+
+    if (token->kind == TOK_IF || token->kind == TOK_WHILE) {
+        int is_if = token->kind == TOK_IF;
+        ++p->pos;
+        out->kind = is_if ? STMT_IF : STMT_WHILE;
+        if (!expect(p, TOK_LPAREN, "'(' after control keyword", NULL) ||
+            !parse_expr(p, &out->cond) ||
+            !expect(p, TOK_RPAREN, "')' after condition", NULL) ||
+            !expect(p, TOK_LBRACE, "'{'", NULL) ||
+            !parse_block_body(p, out)) {
+            goto stmt_error;
+        }
+        if (is_if && peek(p)->kind == TOK_ELSE) {
+            Stmt otherwise;
+            memset(&otherwise, 0, sizeof(otherwise));
+            ++p->pos;
+            if (!expect(p, TOK_LBRACE, "'{' after 'else'", NULL) ||
+                !parse_block_body(p, &otherwise)) {
+                goto stmt_error;
+            }
+            out->else_body = otherwise.body;
+            out->else_count = otherwise.body_count;
+        }
+        return 1;
+    }
+
+    if (token->kind == TOK_LBRACE) {
+        out->kind = STMT_BLOCK;
+        ++p->pos;
+        if (!parse_block_body(p, out)) {
+            goto stmt_error;
+        }
+        return 1;
+    }
+
+    if (token->kind == TOK_ARENA) {
+        const Token *size;
+        ++p->pos;
+        if (!expect(p, TOK_INT, "arena size", &size)) {
+            return 0;
+        }
+        out->kind = STMT_ARENA;
+        out->capacity = size->int_value;
+        if (!expect(p, TOK_LBRACE, "'{'", NULL) || !parse_block_body(p, out)) {
+            goto stmt_error;
+        }
+        return 1;
+    }
+
+    if (token->kind == TOK_OPBIN) {
+        long long code = 0;
+        ++p->pos;
+        if (peek(p)->kind == TOK_IDENT) {
+            name = peek(p);
+            if (!opcode_for(name->text, &code)) {
+                set_error(p, "line %d: unknown opcode '%s'", name->line, name->text);
+                return 0;
+            }
+            ++p->pos;
+        } else if (peek(p)->kind == TOK_INT) {
+            code = peek(p)->int_value;
+            ++p->pos;
+        } else {
+            set_error(p, "line %d: expected opcode name or byte", token->line);
+            return 0;
+        }
+        out->kind = STMT_RAW;
+        {
+            Expr byte;
+            memset(&byte, 0, sizeof(byte));
+            byte.kind = EXPR_INT;
+            byte.int_value = code;
+            ast_add_byte(out, byte);
+        }
+        if (!expect(p, TOK_SEMI, "';'", NULL)) {
+            goto stmt_error;
+        }
+        return 1;
+    }
+
+    if (token->kind == TOK_ASM) {
+        ++p->pos;
+        out->kind = STMT_ASM;
+        if (!expect(p, TOK_LBRACE, "'{'", NULL)) {
+            return 0;
+        }
+        while (peek(p)->kind == TOK_STR) {
+            const Token *line = peek(p);
+            ast_add_asm_line(out, ess_strndup((const char *)line->str, line->str_len));
+            ++p->pos;
+            if (peek(p)->kind == TOK_COMMA) {
+                ++p->pos;
+            }
+        }
+        if (!expect(p, TOK_RBRACE, "'}'", NULL)) {
+            goto stmt_error;
+        }
+        if (peek(p)->kind == TOK_SEMI) {
+            ++p->pos;
+        }
+        return 1;
+    }
+
+    if (token->kind == TOK_IDENT && strcmp(token->text, "raw") == 0) {
+        ++p->pos;
+        out->kind = STMT_RAW;
+        if (!expect(p, TOK_LBRACE, "'{'", NULL)) {
+            return 0;
+        }
+        while (peek(p)->kind != TOK_RBRACE) {
+            if (peek(p)->kind != TOK_INT) {
+                set_error(p, "line %d: expected byte literal", peek(p)->line);
+                goto stmt_error;
+            }
+            {
+                Expr byte;
+                memset(&byte, 0, sizeof(byte));
+                byte.kind = EXPR_INT;
+                byte.int_value = peek(p)->int_value;
+                byte.line = peek(p)->line;
+                ast_add_byte(out, byte);
+            }
+            ++p->pos;
+            if (peek(p)->kind == TOK_COMMA) {
+                ++p->pos;
+            }
+        }
+        ++p->pos; /* '}' */
+        if (peek(p)->kind == TOK_SEMI) {
+            ++p->pos;
+        }
+        return 1;
+    }
+
+    if (token->kind == TOK_IDENT) {
+        out->name = ess_strndup(token->text, strlen(token->text));
+        ++p->pos;
+        if (peek(p)->kind == TOK_LPAREN) {
+            out->kind = STMT_CALL;
+            ++p->pos;
+            if (peek(p)->kind != TOK_RPAREN) {
+                for (;;) {
+                    if (!parse_expr(p, &arg)) {
+                        goto stmt_error;
+                    }
+                    ast_add_arg(out, arg);
+                    if (peek(p)->kind != TOK_COMMA) {
+                        break;
+                    }
+                    ++p->pos;
+                }
+            }
+            if (!expect(p, TOK_RPAREN, "')'", NULL) ||
+                !expect(p, TOK_SEMI, "';'", NULL)) {
+                goto stmt_error;
+            }
+            return 1;
+        }
+        if (peek(p)->kind == TOK_LBRACKET) {
+            out->kind = STMT_INDEX_SET;
+            ++p->pos;
+            if (!parse_expr(p, &out->index) || !expect(p, TOK_RBRACKET, "']'", NULL) ||
+                !expect(p, TOK_EQ, "'='", NULL) || !parse_expr(p, &out->value) ||
+                !expect(p, TOK_SEMI, "';'", NULL)) {
+                goto stmt_error;
+            }
+            return 1;
+        }
+        if (peek(p)->kind == TOK_EQ) {
+            out->kind = STMT_ASSIGN;
+            ++p->pos;
+            if (!parse_expr(p, &out->value) || !expect(p, TOK_SEMI, "';'", NULL)) {
+                goto stmt_error;
+            }
+            return 1;
+        }
+        set_error(p, "line %d: expected '(' or '[' after '%s'", token->line, token->text);
+        goto stmt_error;
+    }
+
+    set_error(p, "line %d: expected statement", token->line);
+    return 0;
+
+stmt_error:
+    free_stmt_content(out);
+    return 0;
+}
+
+static int parse_function(Parser *p)
+{
+    Function function;
+    const Token *name;
+    size_t i;
+    int width;
+    int endian;
+
+    memset(&function, 0, sizeof(function));
+    ++p->pos; /* 'fn' */
+    if (!expect(p, TOK_IDENT, "function name", &name)) {
+        return 0;
+    }
+    function.name = ess_strndup(name->text, strlen(name->text));
+    function.line = name->line;
+    if (!expect(p, TOK_LPAREN, "'('", NULL)) {
+        goto function_error;
+    }
+    if (peek(p)->kind != TOK_RPAREN) {
+        set_error(p, "line %d: parameters are not supported", peek(p)->line);
+        goto function_error;
+    }
+    ++p->pos;
+    if (!expect(p, TOK_ARROW, "'->'", NULL)) {
+        goto function_error;
+    }
+    if (!parse_type(p, &function.return_type, &width, &endian)) { /* width unused */
+        goto function_error;
+    }
+    if (function.return_type == TYPE_INVALID) {
+        goto function_error;
+    }
+    if (!expect(p, TOK_LBRACE, "'{'", NULL)) {
+        goto function_error;
+    }
+    while (peek(p)->kind != TOK_RBRACE) {
+        Stmt stmt;
+        if (peek(p)->kind == TOK_EOF) {
+            set_error(p, "line %d: expected '}'", peek(p)->line);
+            goto function_error;
+        }
+        if (!parse_stmt(p, &stmt)) {
+            goto function_error;
+        }
+        ast_add_stmt(&function, stmt);
+    }
+    ++p->pos;
+    ast_add_function(p->program, function);
+    return 1;
+
+function_error:
+    for (i = 0; i < function.body_count; ++i) {
+        free_stmt_content(&function.body[i]);
+    }
+    free(function.body);
+    free(function.name);
+    return 0;
+}
+
+static int parse_bitstruct(Parser *p, int endian)
+{
+    BitStruct layout;
+    const Token *name;
+
+    memset(&layout, 0, sizeof(layout));
+    layout.endian = endian;
+    ++p->pos; /* 'bitstruct' */
+    if (!expect(p, TOK_IDENT, "bitstruct name", &name)) {
+        return 0;
+    }
+    layout.name = ess_strndup(name->text, strlen(name->text));
+    if (!expect(p, TOK_LBRACE, "'{'", NULL)) {
+        free(layout.name);
+        return 0;
+    }
+    while (peek(p)->kind != TOK_RBRACE) {
+        BitField field;
+        const Token *field_name;
+        memset(&field, 0, sizeof(field));
+        if (peek(p)->kind == TOK_EOF || !expect(p, TOK_IDENT, "field name", &field_name) ||
+            !expect(p, TOK_COLON, "':'", NULL)) {
+            goto field_error;
+        }
+        field.name = ess_strndup(field_name->text, strlen(field_name->text));
+        if (strcmp(field_name->text, "pad") == 0) {
+            const Token *size;
+            if (!expect(p, TOK_INT, "padding width", &size) ||
+                !expect(p, TOK_SEMI, "';'", NULL)) {
+                free(field.name);
+                goto field_error;
+            }
+            field.is_pad = 1;
+            field.width = (int)size->int_value;
+        } else {
+            int width;
+            int field_endian;
+            EssType field_type;
+            if (!parse_type(p, &field_type, &width, &field_endian) ||
+                !expect(p, TOK_SEMI, "';'", NULL)) {
+                free(field.name);
+                goto field_error;
+            }
+            field.width = width;
+        }
+        if (field.width < 1 || field.width > 64) {
+            set_error(p, "line %d: width must be 1..64", field_name->line);
+            goto field_error;
+        }
+        ast_add_field(&layout, field);
+        continue;
+
+field_error:
+        {
+            size_t i;
+            for (i = 0; i < layout.field_count; ++i) {
+                free(layout.fields[i].name);
+            }
+            free(layout.fields);
+            free(layout.name);
+            return 0;
+        }
+    }
+    ++p->pos;
+    ast_add_bitstruct(p->program, layout);
+    return 1;
+}
+
+static int parse_endian_attribute(Parser *p, int *out_endian)
+{
+    const Token *name;
+
+    ++p->pos; /* '@' */
+    if (!expect(p, TOK_IDENT, "'endian' after '@'", &name)) {
+        return 0;
+    }
+    if (strcmp(name->text, "endian") != 0) {
+        set_error(p, "line %d: unknown attribute '@%s'", name->line, name->text);
+        return 0;
+    }
+    if (!expect(p, TOK_LPAREN, "'(' after '@endian'", NULL) ||
+        !expect(p, TOK_IDENT, "'big' or 'little'", &name)) {
+        return 0;
+    }
+    if (strcmp(name->text, "big") == 0) {
+        *out_endian = ENDIAN_BIG;
+    } else if (strcmp(name->text, "little") == 0) {
+        *out_endian = ENDIAN_LITTLE;
+    } else {
+        set_error(p, "line %d: expected 'big' or 'little', found '%s'",
+                  name->line, name->text);
+        return 0;
+    }
+    return expect(p, TOK_RPAREN, "')' after @endian", NULL);
+}
+
+int parser_parse(const Token *tokens, size_t count, Program **out_program,
+                 char *err, size_t err_size)
+{
+    Parser parser;
+
+    memset(&parser, 0, sizeof(parser));
+    parser.tokens = tokens;
+    parser.count = count;
+    parser.program = ast_new_program();
+
+    while (peek(&parser)->kind != TOK_EOF) {
+        if (peek(&parser)->kind == TOK_FN) {
+            if (!parse_function(&parser)) {
+                goto error;
+            }
+        } else if (peek(&parser)->kind == TOK_AT) {
+            int endian = ENDIAN_DEFAULT;
+            if (!parse_endian_attribute(&parser, &endian)) {
+                goto error;
+            }
+            if (peek(&parser)->kind != TOK_IDENT ||
+                strcmp(peek(&parser)->text, "bitstruct") != 0) {
+                set_error(&parser, "line %d: @endian must precede a bitstruct",
+                          peek(&parser)->line);
+                goto error;
+            }
+            if (!parse_bitstruct(&parser, endian)) {
+                goto error;
+            }
+        } else if (peek(&parser)->kind == TOK_IDENT &&
+                   strcmp(peek(&parser)->text, "bitstruct") == 0) {
+            if (!parse_bitstruct(&parser, ENDIAN_DEFAULT)) {
+                goto error;
+            }
+        } else {
+            set_error(&parser, "line %d: expected 'fn' or 'bitstruct'", peek(&parser)->line);
+            goto error;
+        }
+    }
+    if (parser.program->function_count == 0) {
+        set_error(&parser, "line 1: no 'main' function");
+        goto error;
+    }
+
+    *out_program = parser.program;
+    return 1;
+
+error:
+    if (err_size > 0) {
+        snprintf(err, err_size, "%s", parser.error);
+    }
+    ast_free_program(parser.program);
+    return 0;
+}
