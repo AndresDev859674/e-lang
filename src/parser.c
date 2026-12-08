@@ -67,6 +67,7 @@ static void free_stmt_content(Stmt *stmt)
     free(stmt->reg_name);
     free_expr(&stmt->value);
     free_expr(&stmt->index);
+    free_expr(&stmt->cond);
     for (i = 0; i < stmt->arg_count; ++i) {
         free_expr(&stmt->args[i]);
     }

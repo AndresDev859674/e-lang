@@ -147,6 +147,10 @@ static void ast_free_stmt(Stmt *stmt)
         ast_free_stmt(&stmt->body[i]);
     }
     free(stmt->body);
+    for (i = 0; i < stmt->else_count; ++i) {
+        ast_free_stmt(&stmt->else_body[i]);
+    }
+    free(stmt->else_body);
 }
 
 static void ast_free_function(Function *function)

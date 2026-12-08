@@ -124,6 +124,20 @@ static void emit_session_cleanup_all(FILE *out)
 static void emit_expr(FILE *out, const Expr *expr, const char *reg);
 static void emit_str_operand(FILE *out, const Expr *expr);
 
+/* Load an indexed base into reg. A register-bound base is pushed first so that
+ * evaluating the index cannot clobber it. */
+static void emit_index_base(FILE *out, const Expr *expr, const char *reg)
+{
+    if (expr->reg_name != NULL) {
+        fprintf(out, "    push %s\n", expr->reg_name);
+        emit_expr(out, expr->sub, "rdx");
+        fprintf(out, "    pop %s\n", reg);
+    } else {
+        emit_expr(out, expr->sub, "rdx");
+        fprintf(out, "    mov %s, [rbp-%zu]\n", reg, slot_offset(expr->slot));
+    }
+}
+
 static void emit_expr(FILE *out, const Expr *expr, const char *reg)
 {
     switch (expr->kind) {
@@ -171,8 +185,7 @@ static void emit_expr(FILE *out, const Expr *expr, const char *reg)
             }
             break;
         }
-        emit_expr(out, expr->sub, "rdx"); /* index */
-        fprintf(out, "    mov r11, [rbp-%zu]\n", slot_offset(expr->slot));
+        emit_index_base(out, expr, "r11"); /* base in r11, index in rdx */
         fprintf(out, "    add r11, rdx\n");
         if (expr->elem_size == 2) {
             fprintf(out, "    movzx %s, word [r11]\n", reg);
@@ -190,14 +203,18 @@ static void emit_expr(FILE *out, const Expr *expr, const char *reg)
 
     case EXPR_ALLOC:
         emit_expr(out, expr->sub, "rdx");                  /* requested size */
-        fprintf(out, "    mov rax, [rbp-%zu]\n", slot_offset(expr->used_slot));
-        fprintf(out, "    mov rcx, rax\n");                /* old used offset */
-        fprintf(out, "    add rax, rdx\n");                /* new used offset */
-        fprintf(out, "    cmp rax, %lld\n", expr->capacity);
-        fprintf(out, "    ja ess_arena_overflow\n");
-        fprintf(out, "    mov [rbp-%zu], rax\n", slot_offset(expr->used_slot));
+        fprintf(out, "    test rdx, rdx\n");
+        fprintf(out, "    js ess_arena_overflow\n");       /* negative size */
+        fprintf(out, "    mov rcx, [rbp-%zu]\n", slot_offset(expr->used_slot));
+        fprintf(out, "    mov rax, %lld\n", expr->capacity);
+        fprintf(out, "    sub rax, rcx\n");                /* used > capacity? */
+        fprintf(out, "    jc ess_arena_overflow\n");
+        fprintf(out, "    cmp rdx, rax\n");
+        fprintf(out, "    ja ess_arena_overflow\n");       /* size > remaining */
         fprintf(out, "    mov rax, [rbp-%zu]\n", slot_offset(expr->base_slot));
         fprintf(out, "    add rax, rcx\n");                /* base + old used */
+        fprintf(out, "    add rcx, rdx\n");                /* new used offset */
+        fprintf(out, "    mov [rbp-%zu], rcx\n", slot_offset(expr->used_slot));
         if (strcmp(reg, "rax") != 0) {
             fprintf(out, "    mov %s, rax\n", reg);
         }
@@ -526,12 +543,21 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
             }
             break;
         }
-        emit_expr(out, &stmt->index, "r10"); /* survives value evaluation */
+        if (stmt->reg_name != NULL) {
+            fprintf(out, "    push %s\n", stmt->reg_name);
+        }
+        emit_expr(out, &stmt->index, "r10");
+        fprintf(out, "    push r10\n"); /* value evaluation may reuse r10 */
         emit_expr(out, &stmt->value, "rax");
         if (endian_needs_swap(stmt->endian, stmt->elem_size * 8)) {
             emit_byte_swap(out, "rax", stmt->elem_size);
         }
-        fprintf(out, "    mov rdx, [rbp-%zu]\n", slot_offset(stmt->slot));
+        fprintf(out, "    pop r10\n");
+        if (stmt->reg_name != NULL) {
+            fprintf(out, "    pop rdx\n");
+        } else {
+            fprintf(out, "    mov rdx, [rbp-%zu]\n", slot_offset(stmt->slot));
+        }
         fprintf(out, "    add rdx, r10\n");
         if (stmt->elem_size == 2) {
             fprintf(out, "    mov [rdx], ax\n");

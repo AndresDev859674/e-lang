@@ -1,6 +1,6 @@
 # 11 — E//VM and Bytecode
 
-`essc` can compile a subset of E// to a portable bytecode file (`.essb`) and run it with either `essc --vm` or the standalone `essvm`. The VM is intentionally small: a slot-based interpreter with no JIT, no sandbox, and no object model.
+`essc` can compile a subset of E// to a portable bytecode file (`.essb`) and run it with either `essc --vm` or the standalone `essvm`. The VM is intentionally small: a slot-based interpreter with no JIT, no OS-level sandbox, and no object model.
 
 ## 1. Commands
 
@@ -303,7 +303,7 @@ x
 7
 ```
 
-Runtime errors (bad slot, bad string id, unknown opcode, write failure) print `essvm: ...` or `essc: ...` and exit 1. Arena overflow is not an error path; it sets exit code 1 and returns success from `vm_run`.
+Runtime errors (bad slot, bad string id, unknown opcode, write failure, an index outside a live arena, or a write buffer outside an arena/string literal) print `essvm: ...` or `essc: ...` and exit 1. Arena overflow is not an error path; it sets exit code 1 and returns success from `vm_run`.
 
 ## 9. Design boundaries
 
@@ -313,7 +313,7 @@ The VM is a portability demonstrator, not a production runtime:
 - **No comparisons or most arithmetic.** Only `+` and `-`; no `*`, `/`, `%`, shifts, bitwise operators, or comparisons.
 - **No builtins.** `argc`, `argv`, `rdtsc`, file I/O, sockets, and `sys_run` are unavailable.
 - **No raw machine code.** `raw`, `opbin`, and `asm` become `OP_NOP`. Machine bytes cannot be interpreted portably.
-- **No sandbox.** Slots hold host pointers; indexed accesses use host addresses. The VM trusts the bytecode.
+- **Bounded interpreter, not a privilege sandbox.** Slot indices are range-checked, indexed loads must fall inside a live arena or a string literal, indexed stores must fall inside a live arena, and `sys_write` buffers must fall inside a live arena or a string literal. The VM still runs in the caller's process and does not limit arena sizes, CPU time, or output volume.
 - **Host-native format.** `.essb` is little-endian on x86-64; it is not a cross-endian interchange format.
 - **No version migration.** Version 1 is the only accepted version.
 - **No separate linker.** All strings and code are in one file.

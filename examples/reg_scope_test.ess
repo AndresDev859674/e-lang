@@ -1,0 +1,22 @@
+// A register binding inside a nested scope has no stack slot. Its scope exit
+// must not hand a bogus slot to variables declared later, or the generated code
+// would write through the saved frame pointer.
+fn main() -> u64 {
+    let a: u64 = 1;
+
+    {
+        reg rbx inner: u64 = 5;
+    }
+
+    let b: u64 = 2;
+
+    arena 64 {
+        let buf: ptr<u8> = alloc(3);
+        buf[0] = 48 + a;
+        buf[1] = 48 + b;
+        buf[2] = 10;
+        sys_write(1, buf, 3);
+    }
+
+    ret 0;
+}

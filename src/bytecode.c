@@ -32,7 +32,12 @@ void bytecode_emit(Bytecode *bc, unsigned char op, long long a, long long b,
     BCInstr *instr;
 
     if (bc->count == bc->cap) {
-        size_t cap = bc->cap == 0 ? 64 : bc->cap * 2;
+        size_t cap;
+        if (bc->cap > ((size_t)-1) / (2 * sizeof(*bc->code))) {
+            fprintf(stderr, "essc: bytecode too large\n");
+            exit(1);
+        }
+        cap = bc->cap == 0 ? 64 : bc->cap * 2;
         bc->code = (BCInstr *)ess_realloc(bc->code, cap * sizeof(*bc->code));
         bc->cap = cap;
     }
@@ -128,6 +133,24 @@ static int read_all(FILE *file, void *data, size_t length)
     return fread(data, 1, length, file) == length;
 }
 
+/* Bytes left after the current position. Used to reject length fields that are
+ * larger than the file before attempting a large allocation. */
+static int file_remaining(FILE *file, unsigned long long *out)
+{
+    long current = ftell(file);
+    long end;
+
+    if (current < 0 || fseek(file, 0, SEEK_END) != 0) {
+        return 0;
+    }
+    end = ftell(file);
+    if (end < 0 || end < current || fseek(file, current, SEEK_SET) != 0) {
+        return 0;
+    }
+    *out = (unsigned long long)(end - current);
+    return 1;
+}
+
 int bytecode_read(const char *path, Bytecode *out, char *err, size_t err_size)
 {
     FILE *file = fopen(path, "rb");
@@ -153,6 +176,16 @@ int bytecode_read(const char *path, Bytecode *out, char *err, size_t err_size)
         fclose(file);
         return 0;
     }
+    {
+        /* On disk each instruction is one opcode plus four 64-bit operands. */
+        unsigned long long remaining;
+        if (!file_remaining(file, &remaining) ||
+            count > remaining / (1ULL + 4ULL * 8ULL)) {
+            snprintf(err, err_size, "invalid bytecode size");
+            fclose(file);
+            return 0;
+        }
+    }
     for (i = 0; i < (size_t)count; ++i) {
         long long a = 0, b = 0, c = 0, d = 0;
         unsigned char op = 0;
@@ -175,11 +208,28 @@ int bytecode_read(const char *path, Bytecode *out, char *err, size_t err_size)
         bytecode_free(out);
         return 0;
     }
+    {
+        /* Every string has at least an 8-byte length field. */
+        unsigned long long remaining;
+        if (!file_remaining(file, &remaining) || count > remaining / 8ULL) {
+            snprintf(err, err_size, "invalid string table");
+            fclose(file);
+            bytecode_free(out);
+            return 0;
+        }
+    }
     for (i = 0; i < (size_t)count; ++i) {
         unsigned long long length;
+        unsigned long long remaining;
         char *bytes;
         if (!read_all(file, &length, sizeof(length)) || length > (1ULL << 30)) {
             snprintf(err, err_size, "invalid string literal");
+            fclose(file);
+            bytecode_free(out);
+            return 0;
+        }
+        if (!file_remaining(file, &remaining) || length > remaining) {
+            snprintf(err, err_size, "truncated string literal");
             fclose(file);
             bytecode_free(out);
             return 0;
