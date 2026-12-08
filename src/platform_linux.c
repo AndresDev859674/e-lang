@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 /* Linux x86-64 syscall numbers: write=1, mmap=9, munmap=11, exit_group=60.
  * They live only in this platform layer. */
@@ -191,12 +192,15 @@ void platform_emit_arena_helpers(FILE *out)
      * enclosing session arena; the scope-exit teardown releases it all. */
     fprintf(out, "ess_arena_alloc_ctx:\n");
     fprintf(out, "    ; rdi=size rdx=base rcx=used_ptr r8=capacity\n");
-    fprintf(out, "    mov r9, [rcx]\n");
-    fprintf(out, "    lea r10, [r9 + rdi]\n");
-    fprintf(out, "    cmp r10, r8\n");
+    fprintf(out, "    mov r9, [rcx]\n");       /* used */
+    fprintf(out, "    mov rax, r8\n");         /* capacity */
+    fprintf(out, "    sub rax, r9\n");         /* borrow means used > capacity */
+    fprintf(out, "    jc ess_arena_overflow\n");
+    fprintf(out, "    cmp rdi, rax\n");        /* size > remaining */
     fprintf(out, "    ja ess_arena_overflow\n");
+    fprintf(out, "    lea r10, [r9 + rdi]\n"); /* new used */
     fprintf(out, "    mov [rcx], r10\n");
-    fprintf(out, "    lea rax, [rdx + r9]\n");
+    fprintf(out, "    lea rax, [rdx + r9]\n"); /* base + old used */
     fprintf(out, "    ret\n\n");
 
     fprintf(out, "ess_str_from_bytes:\n");
@@ -401,24 +405,84 @@ void platform_emit_arena_helpers(FILE *out)
     fprintf(out, "    ret\n");
 }
 
+/* Wrap a path in single quotes for /bin/sh. Embedded single quotes become
+ * '\'' so a crafted filename cannot terminate the quoted argument and inject
+ * shell syntax. */
+static char *shell_quote(const char *text)
+{
+    size_t i;
+    size_t extra = 0;
+    size_t size;
+    char *out;
+    char *p;
+
+    for (i = 0; text[i] != '\0'; ++i) {
+        extra += text[i] == '\'' ? 4 : 1;
+    }
+    size = extra + 3; /* opening quote, closing quote, NUL */
+    out = (char *)malloc(size);
+    if (out == NULL) {
+        return NULL;
+    }
+    p = out;
+    *p++ = '\'';
+    for (i = 0; text[i] != '\0'; ++i) {
+        if (text[i] == '\'') {
+            memcpy(p, "'\\''", 4);
+            p += 4;
+        } else {
+            *p++ = text[i];
+        }
+    }
+    *p++ = '\'';
+    *p = '\0';
+    return out;
+}
+
 int platform_assemble_and_link(const char *asm_path, const char *obj_path,
                                const char *exe_path)
 {
-    char command[1024];
-    int printed;
+    char *quoted_asm = shell_quote(asm_path);
+    char *quoted_obj = shell_quote(obj_path);
+    char *quoted_exe = shell_quote(exe_path);
+    char *command = NULL;
+    int needed;
     int status;
 
-    printed = snprintf(command, sizeof(command),
-                       "nasm -f elf64 \"%s\" -o \"%s\" && ld \"%s\" -o \"%s\"",
-                       asm_path, obj_path, obj_path, exe_path);
-    if (printed < 0 || (size_t)printed >= sizeof(command)) {
-        fprintf(stderr, "essc: output paths are too long to link\n");
-        return 0;
+    if (quoted_asm == NULL || quoted_obj == NULL || quoted_exe == NULL) {
+        fprintf(stderr, "essc: out of memory while preparing the link command\n");
+        goto fail;
     }
+    needed = snprintf(NULL, 0, "nasm -f elf64 %s -o %s && ld %s -o %s",
+                      quoted_asm, quoted_obj, quoted_obj, quoted_exe);
+    if (needed < 0) {
+        fprintf(stderr, "essc: cannot build the link command\n");
+        goto fail;
+    }
+    command = (char *)malloc((size_t)needed + 1);
+    if (command == NULL) {
+        fprintf(stderr, "essc: out of memory while preparing the link command\n");
+        goto fail;
+    }
+    snprintf(command, (size_t)needed + 1,
+             "nasm -f elf64 %s -o %s && ld %s -o %s",
+             quoted_asm, quoted_obj, quoted_obj, quoted_exe);
+
     status = system(command);
+    free(command);
+    free(quoted_asm);
+    free(quoted_obj);
+    free(quoted_exe);
     if (status != 0) {
         fprintf(stderr, "essc: nasm/ld failed (status %d)\n", status);
         return 0;
     }
     return 1;
+
+fail:
+    free(command);
+    free(quoted_asm);
+    free(quoted_obj);
+    free(quoted_exe);
+    return 0;
 }

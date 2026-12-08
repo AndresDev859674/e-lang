@@ -58,6 +58,8 @@ typedef struct {
 
     int mode;                   /* HybridMode: @low or @high */
     size_t session_depth;       /* active session arenas */
+    int limit_error;            /* a fixed analysis table overflowed */
+    const char *limit_message;
 } Ctx;
 
 static void set_error(char *err, size_t err_size, const char *fmt, ...)
@@ -66,6 +68,18 @@ static void set_error(char *err, size_t err_size, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(err, err_size, fmt, ap);
     va_end(ap);
+}
+
+/* Turn a fixed-table overflow into a diagnostic instead of silently aliasing
+ * slots or scopes, which would make the generated code read/write the wrong
+ * stack frame location. */
+static int limit_reached(Ctx *ctx, int line, char *err, size_t err_size)
+{
+    if (!ctx->limit_error) {
+        return 0;
+    }
+    set_error(err, err_size, "line %d: %s", line, ctx->limit_message);
+    return 1;
 }
 
 static int is_register(const char *name)
@@ -92,6 +106,9 @@ static size_t enter_scope(Ctx *ctx)
     if (ctx->depth < MAX_SCOPES) {
         ctx->scope_starts[ctx->depth] = start;
         ++ctx->depth;
+    } else {
+        ctx->limit_error = 1;
+        ctx->limit_message = "scope nesting is too deep";
     }
     return start;
 }
@@ -107,7 +124,9 @@ static void leave_scope(Ctx *ctx, size_t start, int arena_scope)
             ctx->expired[ctx->expired_count].line = symbol->line;
             ++ctx->expired_count;
         }
-        if (ctx->free_count < MAX_SYMBOLS) {
+        /* Register-bound symbols have no stack slot; (size_t)-1 would wrap to
+         * offset 0 in slot_offset and alias the saved frame pointer. */
+        if (symbol->slot != (size_t)-1 && ctx->free_count < MAX_SYMBOLS) {
             ctx->free_slots[ctx->free_count++] = symbol->slot;
         }
     }
@@ -125,6 +144,8 @@ static size_t alloc_slot(Ctx *ctx)
     if (ctx->next_slot < MAX_SYMBOLS) {
         return ctx->next_slot++;
     }
+    ctx->limit_error = 1;
+    ctx->limit_message = "too many live stack slots";
     return 0;
 }
 
@@ -190,6 +211,8 @@ static void declare(Ctx *ctx, const char *name, EssType type, size_t slot,
                     int endian, int line)
 {
     if (ctx->symbol_count >= MAX_SYMBOLS) {
+        ctx->limit_error = 1;
+        ctx->limit_message = "too many live symbols";
         return;
     }
     ctx->symbols[ctx->symbol_count].name = name;
@@ -607,8 +630,14 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
     *out_stack_bytes = ((locals + 1) / 2) * 16;
 
     start = enter_scope(ctx);
+    if (limit_reached(ctx, count > 0 ? body[0].line : 0, err, err_size)) {
+        return 0;
+    }
     for (i = 0; i < count; ++i) {
         Stmt *stmt = &body[i];
+        if (limit_reached(ctx, stmt->line, err, err_size)) {
+            return 0;
+        }
         switch (stmt->kind) {
         case STMT_LET:
             if (stmt->type == TYPE_STR) {
@@ -812,6 +841,8 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
                 return 0;
             }
             stmt->slot = base->slot;
+            stmt->reg_name = base->reg_name != NULL
+                ? ess_strndup(base->reg_name, strlen(base->reg_name)) : NULL;
             stmt->elem_size = base->type == TYPE_PTR ? width_bytes(base->width) : 1;
             stmt->endian = base->type == TYPE_PTR
                 ? base->endian : ENDIAN_DEFAULT;
@@ -865,6 +896,9 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
             stmt->base_slot = alloc_slot(ctx);
             stmt->used_slot = alloc_slot(ctx);
             stmt->stack_bytes = 16;
+            if (limit_reached(ctx, stmt->line, err, err_size)) {
+                return 0;
+            }
             index = ctx->arena_count++;
             ctx->arenas[index].base_slot = stmt->base_slot;
             ctx->arenas[index].used_slot = stmt->used_slot;
@@ -893,6 +927,9 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
             stmt->base_slot = alloc_slot(ctx);
             stmt->used_slot = alloc_slot(ctx);
             stmt->stack_bytes = 16;
+            if (limit_reached(ctx, stmt->line, err, err_size)) {
+                return 0;
+            }
             index = ctx->arena_count++;
             ctx->arenas[index].base_slot = stmt->base_slot;
             ctx->arenas[index].used_slot = stmt->used_slot;
@@ -938,7 +975,8 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
         }
     }
     leave_scope(ctx, start, arena_scope);
-    return 1;
+    return !limit_reached(ctx, count > 0 ? body[count - 1].line : 0,
+                          err, err_size);
 }
 
 static int analyze_function(const Program *program, Function *function,
