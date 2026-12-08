@@ -12,9 +12,20 @@
  * expression temporaries. */
 #define VM_SLOTS 256
 
+/* Live arena allocations. Indexed and write accesses are confined to these
+ * regions (or to the immutable string table), so a malformed .essb cannot make
+ * the interpreter read or write arbitrary host memory. */
+#define VM_MAX_REGIONS 64
+
+typedef struct {
+    unsigned long long base;
+    unsigned long long size;
+} VmRegion;
+
 typedef struct {
     long long slots[VM_SLOTS];
-    long long arena_cap[VM_SLOTS];
+    VmRegion regions[VM_MAX_REGIONS];
+    size_t region_count;
     const Bytecode *bc;
     size_t pc;
 } VM;
@@ -33,6 +44,86 @@ static int slot_ptr(VM *vm, long long index, long long **out,
 static unsigned char *as_bytes(long long value)
 {
     return (unsigned char *)(uintptr_t)value;
+}
+
+static int region_add(VM *vm, unsigned long long base, unsigned long long size)
+{
+    if (size == 0) {
+        return 1;
+    }
+    if (vm->region_count >= VM_MAX_REGIONS) {
+        return 0;
+    }
+    vm->regions[vm->region_count].base = base;
+    vm->regions[vm->region_count].size = size;
+    ++vm->region_count;
+    return 1;
+}
+
+/* Returns the region containing addr. A strictly contained region wins over a
+ * one-past-the-end region, so adjacent arenas do not shadow each other. */
+static VmRegion *region_at(VM *vm, unsigned long long addr)
+{
+    size_t i;
+    for (i = 0; i < vm->region_count; ++i) {
+        VmRegion *region = &vm->regions[i];
+        if (addr >= region->base && addr - region->base < region->size) {
+            return region;
+        }
+    }
+    for (i = 0; i < vm->region_count; ++i) {
+        VmRegion *region = &vm->regions[i];
+        if (addr >= region->base && addr - region->base == region->size) {
+            return region;
+        }
+    }
+    return NULL;
+}
+
+static int region_remove(VM *vm, unsigned long long base)
+{
+    size_t i;
+    for (i = 0; i < vm->region_count; ++i) {
+        if (vm->regions[i].base == base) {
+            vm->regions[i] = vm->regions[vm->region_count - 1];
+            --vm->region_count;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* String literals are immutable but may be read (including their trailing
+ * NUL). Interior pointers produced by address arithmetic are accepted. */
+static int string_contains(const Bytecode *bc, unsigned long long addr,
+                           unsigned long long length)
+{
+    size_t i;
+    for (i = 0; i < bc->string_count; ++i) {
+        unsigned long long base = (unsigned long long)(uintptr_t)bc->strings[i];
+        unsigned long long limit = (unsigned long long)bc->string_lens[i] + 1;
+        if (addr >= base && addr - base <= limit &&
+            length <= limit - (addr - base)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Bytes available for a read beginning at addr in the immutable string table. */
+static int string_remaining(const Bytecode *bc, unsigned long long addr,
+                            unsigned long long *out)
+{
+    size_t i;
+    for (i = 0; i < bc->string_count; ++i) {
+        unsigned long long base = (unsigned long long)(uintptr_t)bc->strings[i];
+        unsigned long long limit = (unsigned long long)bc->string_lens[i] + 1;
+        if (addr >= base && addr - base <= limit) {
+            *out = limit - (addr - base);
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /* OP_INDEX_LOAD/STORE encode the byte order in the sign of the element size:
@@ -115,14 +206,14 @@ int vm_run(const Bytecode *bc, int *exit_code, char *err, size_t err_size)
             if (!slot_ptr(&vm, instr->a, &p, err, err_size) ||
                 !slot_ptr(&vm, instr->b, &q, err, err_size) ||
                 !slot_ptr(&vm, instr->c, &r, err, err_size)) return 0;
-            *r = *p + *q;
+            *r = (long long)((unsigned long long)*p + (unsigned long long)*q);
             break;
 
         case OP_SUB:
             if (!slot_ptr(&vm, instr->a, &p, err, err_size) ||
                 !slot_ptr(&vm, instr->b, &q, err, err_size) ||
                 !slot_ptr(&vm, instr->c, &r, err, err_size)) return 0;
-            *r = *p - *q;
+            *r = (long long)((unsigned long long)*p - (unsigned long long)*q);
             break;
 
         case OP_STR:
@@ -135,50 +226,79 @@ int vm_run(const Bytecode *bc, int *exit_code, char *err, size_t err_size)
             break;
 
         case OP_ARENA_BEGIN: {
-            size_t capacity;
+            unsigned long long capacity;
             if (!slot_ptr(&vm, instr->a, &p, err, err_size) ||
                 !slot_ptr(&vm, instr->b, &q, err, err_size)) return 0;
-            if (instr->c < 0) {
+            if (instr->c < 0 ||
+                (unsigned long long)instr->c > (unsigned long long)(size_t)-1) {
                 snprintf(err, err_size, "invalid arena size");
                 return 0;
             }
-            capacity = (size_t)instr->c;
-            *p = capacity == 0 ? 0 : (long long)(uintptr_t)ess_malloc(capacity);
+            capacity = (unsigned long long)instr->c;
+            *p = capacity == 0 ? 0 : (long long)(uintptr_t)ess_malloc((size_t)capacity);
             *q = 0;
-            if (instr->a >= 0 && instr->a < VM_SLOTS) {
-                vm.arena_cap[(size_t)instr->a] = instr->c;
+            if (capacity != 0 &&
+                !region_add(&vm, (unsigned long long)(uintptr_t)*p, capacity)) {
+                free(as_bytes(*p));
+                *p = 0;
+                snprintf(err, err_size, "too many active arenas");
+                return 0;
             }
             break;
         }
 
-        case OP_ARENA_END:
+        case OP_ARENA_END: {
+            unsigned long long base;
             if (!slot_ptr(&vm, instr->a, &p, err, err_size) ||
                 !slot_ptr(&vm, instr->b, &q, err, err_size)) return 0;
-            free(as_bytes(*p));
+            base = (unsigned long long)(uintptr_t)*p;
+            if (base != 0) {
+                if (!region_remove(&vm, base)) {
+                    snprintf(err, err_size, "arena end without matching begin");
+                    return 0;
+                }
+                free(as_bytes(*p));
+            }
             *p = 0;
             *q = 0;
-            if (instr->a >= 0 && instr->a < VM_SLOTS) {
-                vm.arena_cap[(size_t)instr->a] = 0;
-            }
             break;
+        }
 
         case OP_ALLOC: {
             long long used;
             long long size;
-            unsigned char *ptr;
+            unsigned long long base;
+            unsigned long long offset;
+            VmRegion *region;
             if (!slot_ptr(&vm, instr->a, &p, err, err_size) ||
                 !slot_ptr(&vm, instr->b, &q, err, err_size) ||
                 !slot_ptr(&vm, instr->c, &r, err, err_size)) return 0;
             used = *q;
             size = *r;
-            if (size < 0 || used < 0 ||
-                used + size > vm.arena_cap[(size_t)instr->a]) {
+            if (size < 0 || used < 0) {
                 *exit_code = 1; /* same as native arena overflow */
                 return 1;
             }
-            ptr = as_bytes(*p) + used;
+            base = (unsigned long long)(uintptr_t)*p;
+            if (size == 0 && used == 0) {
+                offset = 0;
+            } else {
+                region = region_at(&vm, base);
+                if (region == NULL) {
+                    snprintf(err, err_size, "allocation outside an arena");
+                    return 0;
+                }
+                offset = base - region->base;
+                if ((unsigned long long)used > region->size - offset ||
+                    (unsigned long long)size >
+                        region->size - offset - (unsigned long long)used) {
+                    *exit_code = 1; /* same as native arena overflow */
+                    return 1;
+                }
+                offset += (unsigned long long)used;
+            }
             if (!slot_ptr(&vm, instr->d, &r, err, err_size)) return 0;
-            *r = (long long)(uintptr_t)ptr;
+            *r = (long long)(uintptr_t)(base + offset);
             *q = used + size;
             break;
         }
@@ -186,6 +306,11 @@ int vm_run(const Bytecode *bc, int *exit_code, char *err, size_t err_size)
         case OP_INDEX_LOAD: {
             const unsigned char *addr;
             long long value;
+            long long index;
+            unsigned long long base;
+            unsigned long long offset;
+            unsigned long long remaining;
+            VmRegion *region;
             int size = elem_size(instr->c);
             if (size == 0) {
                 snprintf(err, err_size, "invalid element size");
@@ -194,7 +319,27 @@ int vm_run(const Bytecode *bc, int *exit_code, char *err, size_t err_size)
             if (!slot_ptr(&vm, instr->a, &p, err, err_size) ||
                 !slot_ptr(&vm, instr->b, &q, err, err_size) ||
                 !slot_ptr(&vm, instr->d, &r, err, err_size)) return 0;
-            addr = as_bytes(*p) + *q * size;
+            index = *q;
+            if (index < 0) {
+                snprintf(err, err_size, "negative index");
+                return 0;
+            }
+            base = (unsigned long long)(uintptr_t)*p;
+            region = region_at(&vm, base);
+            if (region != NULL) {
+                offset = base - region->base;
+                remaining = region->size - offset;
+            } else if (!string_remaining(bc, base, &remaining)) {
+                snprintf(err, err_size, "index outside an arena");
+                return 0;
+            }
+            if ((unsigned long long)index >=
+                remaining / (unsigned long long)size) {
+                snprintf(err, err_size, "index out of arena bounds");
+                return 0;
+            }
+            addr = as_bytes(*p) +
+                   (unsigned long long)index * (unsigned long long)size;
             value = load_host(addr, size);
             if (instr->c < 0 && size > 1) {
                 value = byte_swap(value, size);
@@ -206,6 +351,11 @@ int vm_run(const Bytecode *bc, int *exit_code, char *err, size_t err_size)
         case OP_INDEX_STORE: {
             unsigned char *addr;
             long long value;
+            long long index;
+            unsigned long long base;
+            unsigned long long offset;
+            unsigned long long remaining;
+            VmRegion *region;
             int size = elem_size(instr->c);
             if (size == 0) {
                 snprintf(err, err_size, "invalid element size");
@@ -214,7 +364,26 @@ int vm_run(const Bytecode *bc, int *exit_code, char *err, size_t err_size)
             if (!slot_ptr(&vm, instr->a, &p, err, err_size) ||
                 !slot_ptr(&vm, instr->b, &q, err, err_size) ||
                 !slot_ptr(&vm, instr->d, &r, err, err_size)) return 0;
-            addr = as_bytes(*p) + *q * size;
+            index = *q;
+            if (index < 0) {
+                snprintf(err, err_size, "negative index");
+                return 0;
+            }
+            base = (unsigned long long)(uintptr_t)*p;
+            region = region_at(&vm, base);
+            if (region == NULL) {
+                snprintf(err, err_size, "index outside an arena");
+                return 0;
+            }
+            offset = base - region->base;
+            remaining = region->size - offset;
+            if ((unsigned long long)index >=
+                remaining / (unsigned long long)size) {
+                snprintf(err, err_size, "index out of arena bounds");
+                return 0;
+            }
+            addr = as_bytes(*p) +
+                   (unsigned long long)index * (unsigned long long)size;
             value = *r;
             if (instr->c < 0 && size > 1) {
                 value = byte_swap(value, size);
@@ -232,7 +401,8 @@ int vm_run(const Bytecode *bc, int *exit_code, char *err, size_t err_size)
         case OP_SHL_IMM:
             if (!slot_ptr(&vm, instr->a, &p, err, err_size) ||
                 !slot_ptr(&vm, instr->c, &q, err, err_size)) return 0;
-            *q = instr->b >= 0 && instr->b < 64 ? *p << instr->b : 0;
+            *q = instr->b >= 0 && instr->b < 64
+                ? (long long)((unsigned long long)*p << instr->b) : 0;
             break;
 
         case OP_OR:
@@ -246,6 +416,8 @@ int vm_run(const Bytecode *bc, int *exit_code, char *err, size_t err_size)
             int fd;
             const char *text;
             size_t length;
+            unsigned long long ptr;
+            VmRegion *region;
             FILE *stream;
 
             if (!slot_ptr(&vm, instr->a, &p, err, err_size) ||
@@ -253,9 +425,27 @@ int vm_run(const Bytecode *bc, int *exit_code, char *err, size_t err_size)
                 !slot_ptr(&vm, instr->c, &r, err, err_size)) return 0;
             fd = (int)*p;
             length = *r > 0 ? (size_t)*r : 0;
-            text = (const char *)(uintptr_t)*q;
+            ptr = (unsigned long long)(uintptr_t)*q;
             if (fd == 1 || fd == 2) {
+                if (length > 0) {
+                    region = region_at(&vm, ptr);
+                    if (region != NULL) {
+                        unsigned long long offset = ptr - region->base;
+                        if ((unsigned long long)length >
+                            region->size - offset) {
+                            snprintf(err, err_size,
+                                     "VM write outside arena bounds");
+                            return 0;
+                        }
+                    } else if (!string_contains(bc, ptr,
+                                                (unsigned long long)length)) {
+                        snprintf(err, err_size,
+                                 "VM write outside known memory");
+                        return 0;
+                    }
+                }
                 stream = fd == 1 ? stdout : stderr;
+                text = (const char *)(uintptr_t)*q;
                 if (fwrite(text, 1, length, stream) != length) {
                     snprintf(err, err_size, "VM write failed");
                     return 0;

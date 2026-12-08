@@ -143,6 +143,9 @@ test: $(TARGET) $(VM_TARGET) bootstrap
 	  actual="$$($(BUILD_DIR)/hybrid_test)" && \
 	  test "$$actual" = "$$expected" && \
 	  echo "Hybrid test passed: @low + @high, session str/vec, scope cleanup"
+	@./$(TARGET) examples/reg_scope_test.ess -o $(BUILD_DIR)/reg_scope_test && \
+	  test "$$($(BUILD_DIR)/reg_scope_test)" = "12" && \
+	  echo "Register scope test passed: no slot leak from register bindings"
 	@if ./$(TARGET) examples/fail_low_high.ess -o $(BUILD_DIR)/fail_low_high 2>$(BUILD_DIR)/fail_low_high.err; then \
 	  echo "examples/fail_low_high.ess was not rejected"; exit 1; \
 	fi && test "$$(wc -l < $(BUILD_DIR)/fail_low_high.err)" -eq 1 && \
@@ -156,6 +159,11 @@ test: $(TARGET) $(VM_TARGET) bootstrap
 	  ./$(VM_TARGET) $(BUILD_DIR)/vm_test.essb > $(BUILD_DIR)/vm2.out && \
 	  cmp -s $(BUILD_DIR)/vm2.out $(BUILD_DIR)/vm.expected && \
 	  echo "Bytecode test passed: essvm ran saved bytecode, exit 0"
+	@head -c 32 $(BUILD_DIR)/vm_test.essb > $(BUILD_DIR)/trunc.essb && \
+	  if ./$(VM_TARGET) $(BUILD_DIR)/trunc.essb >/dev/null 2>&1; then \
+	    echo "truncated .essb was not rejected"; exit 1; \
+	  fi && \
+	  echo "Bytecode check: truncated .essb rejected"
 
 clean:
 	rm -rf $(BUILD_DIR) $(TARGET) $(VM_TARGET)
