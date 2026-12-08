@@ -59,7 +59,7 @@ $ make test
 $ make test-advanced
 ```
 
-`make test` covers phases 1–6. `make test-advanced` covers the endianness, ELF reader, benchmark, and TCP echo examples. If a snippet in these docs disagrees with the code, the code and the tests are the source of truth.
+`make test` covers core language, memory, ownership, hardware, VM, and bootstrap checks. `make test-advanced` covers the endianness, ELF reader, benchmark, and TCP echo examples. If a snippet in these docs disagrees with the code, the code and the tests are the source of truth.
 
 ## License
 

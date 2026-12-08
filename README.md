@@ -13,7 +13,7 @@
 
 </div>
 
-> [!WARNING]
+> [!NOTE]
 > This programming language is still VERY EARLY and not as advanced as C, so don't expect it to take us that long to reach version 1.0.
 
 E// is built around a single idea: a systems programmer should be able to see, and control, exactly what the machine does. Source compiles to NASM, NASM assembles to ELF64, and the resulting binary talks to the kernel through raw syscalls. There is no garbage collector, no hidden allocator, and no C runtime in the output.
@@ -63,8 +63,8 @@ Read the full rationale in [`docs/01-PHILOSOPHY.md`](docs/01-PHILOSOPHY.md).
 
 ```console
 $ make            # builds ./essc and ./essvm
-$ make test       # phases 1-6: language, memory, ownership, hardware, VM, bootstrap
-$ make test-advanced  # phase 7: ELF reader, endianness, benchmark, TCP echo
+$ make test       # language, memory, ownership, hardware, VM, bootstrap
+$ make test-advanced  # advanced: ELF reader, endianness, benchmark, TCP echo
 ```
 
 ### Compile and run
@@ -302,4 +302,5 @@ This program is distributed in the hope that it will be useful, but **WITHOUT AN
 SPDX-License-Identifier: GPL-3.0-only
 ```
 
-> I know this is vibe-coded, so feel free to attack me and all, but the truth is I'm putting in the work too, and I know that using a programming language is incredibly complicated, but honestly, this programming language was my idea to sell my struggles with C++ and other languages, and also because Rust is still cumbersome and its compiler is even worse, so I prefer to create my own language, even if it's very early. I've also decided that my programming language should be serious and not so vibe-coded, but it will still be vibe-coded, but I also want to move away from AI-slop. I don't like slop either, so at least I'll make an effort :)
+### READ THIS!!!
+> This project might not have much of a future, but I want to say that I know it's vibe-coded, so feel free to attack me and all that, but the truth is I'm putting my own spin into it, and I know that using a programming language is incredibly complicated, but honestly, this programming language was my idea to sell my struggles with C++ and other languages, and also because Rust is still cumbersome and its compiler is even worse, so I prefer to create my own language, even if it's very early. I've also decided that my programming language should be serious and not so vibe-coded, but it will still be vibe-coded, but I also want to move away from AI-slop, I don't like slop either.

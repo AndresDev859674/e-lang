@@ -7,6 +7,17 @@
 
 static unsigned long label_counter = 0;
 
+#define MAX_SESSION_NESTING 64
+
+typedef struct {
+    size_t base_slot;
+    size_t used_slot;
+    long long capacity;
+} SessionFrame;
+
+static SessionFrame session_frames[MAX_SESSION_NESTING];
+static int session_runtime_depth = 0;
+
 /* The native x86-64 backend always writes memory in host (little-endian)
  * order internally; values declared with the opposite byte order are swapped
  * at the storage boundary with a single hardware instruction. */
@@ -77,6 +88,42 @@ static size_t slot_offset(size_t slot)
     return 8 * (slot + 1);
 }
 
+/* Session arena context shared by @high runtime helpers:
+ * rdx = base address, rcx = address of used-byte slot, r8 = capacity. */
+static void emit_arena_ctx(FILE *out, size_t base_slot, size_t used_slot,
+                           long long capacity)
+{
+    fprintf(out, "    mov rdx, [rbp-%zu]\n", slot_offset(base_slot));
+    fprintf(out, "    lea rcx, [rbp-%zu]\n", slot_offset(used_slot));
+    fprintf(out, "    mov r8, %lld\n", capacity);
+}
+
+static void emit_session_destroy(FILE *out, size_t base_slot,
+                                 long long capacity)
+{
+    fprintf(out, "    mov rdi, [rbp-%zu]\n", slot_offset(base_slot));
+    fprintf(out, "    mov rsi, %lld\n", capacity);
+    fprintf(out, "    call ess_arena_destroy\n");
+}
+
+/* Release every session opened inside the current function on an early ret. */
+static void emit_session_cleanup_all(FILE *out)
+{
+    int i;
+    if (session_runtime_depth == 0) {
+        return;
+    }
+    fprintf(out, "    push rax\n"); /* preserve return value */
+    for (i = session_runtime_depth - 1; i >= 0; --i) {
+        emit_session_destroy(out, session_frames[i].base_slot,
+                             session_frames[i].capacity);
+    }
+    fprintf(out, "    pop rax\n");
+}
+
+static void emit_expr(FILE *out, const Expr *expr, const char *reg);
+static void emit_str_operand(FILE *out, const Expr *expr);
+
 static void emit_expr(FILE *out, const Expr *expr, const char *reg)
 {
     switch (expr->kind) {
@@ -103,6 +150,27 @@ static void emit_expr(FILE *out, const Expr *expr, const char *reg)
         break;
 
     case EXPR_INDEX:
+        if (expr->base_is_vec) {
+            /* vec<T> indexing scales by element size; data pointer lives
+             * in word 0 of the session-allocated vector header. */
+            emit_expr(out, expr->sub, "rdx"); /* element index */
+            fprintf(out, "    mov r11, [rbp-%zu]\n", slot_offset(expr->slot));
+            fprintf(out, "    mov r11, [r11]\n");      /* data pointer */
+            if (expr->elem_size > 1) {
+                fprintf(out, "    imul rdx, %d\n", expr->elem_size);
+            }
+            fprintf(out, "    add r11, rdx\n");
+            if (expr->elem_size == 2) {
+                fprintf(out, "    movzx %s, word [r11]\n", reg);
+            } else if (expr->elem_size == 4) {
+                fprintf(out, "    mov %s, dword [r11]\n", reg_of_size(reg, 4));
+            } else if (expr->elem_size == 8) {
+                fprintf(out, "    mov %s, qword [r11]\n", reg);
+            } else {
+                fprintf(out, "    movzx %s, byte [r11]\n", reg);
+            }
+            break;
+        }
         emit_expr(out, expr->sub, "rdx"); /* index */
         fprintf(out, "    mov r11, [rbp-%zu]\n", slot_offset(expr->slot));
         fprintf(out, "    add r11, rdx\n");
@@ -136,6 +204,22 @@ static void emit_expr(FILE *out, const Expr *expr, const char *reg)
         break;
 
     case EXPR_BINARY:
+        if (expr->op == BINOP_ADD && expr->str_concat) {
+            /* String concatenation allocates a new header + byte buffer in
+             * the enclosing session arena. */
+            emit_str_operand(out, expr->sub);              /* left str */
+            fprintf(out, "    push rax\n");
+            emit_str_operand(out, expr->right);            /* right str */
+            fprintf(out, "    mov rsi, rax\n");
+            fprintf(out, "    pop rdi\n");
+            emit_arena_ctx(out, expr->base_slot, expr->used_slot,
+                           expr->capacity);
+            fprintf(out, "    call ess_str_concat\n");
+            if (strcmp(reg, "rax") != 0) {
+                fprintf(out, "    mov %s, rax\n", reg);
+            }
+            break;
+        }
         emit_expr(out, expr->sub, "rax");                  /* left */
         fprintf(out, "    push rax\n");
         emit_expr(out, expr->right, "rax");                /* right */
@@ -228,8 +312,28 @@ static void emit_expr(FILE *out, const Expr *expr, const char *reg)
         break;
     }
 
+    case EXPR_FIELD:
+        fprintf(out, "    mov rax, [rbp-%zu]\n", slot_offset(expr->slot));
+        if (strcmp(expr->field, "ptr") == 0) {
+            /* str.ptr: byte pointer at offset 0 in the session header. */
+            fprintf(out, "    mov rax, [rax]\n");
+        } else if (strcmp(expr->field, "len") == 0) {
+            /* str.len / vec.len share the length word at offset 8. */
+            fprintf(out, "    mov rax, [rax + 8]\n");
+        }
+        if (strcmp(reg, "rax") != 0) {
+            fprintf(out, "    mov %s, rax\n", reg);
+        }
+        break;
+
     case EXPR_BUILTIN:
-        if (strcmp(expr->name, "argc") == 0) {
+        if (strcmp(expr->name, "vec_new") == 0) {
+            fprintf(out, "    mov rdi, %d\n",
+                    expr->elem_size > 0 ? expr->elem_size : 1);
+            emit_arena_ctx(out, expr->base_slot, expr->used_slot,
+                           expr->capacity);
+            fprintf(out, "    call ess_vec_new\n");
+        } else if (strcmp(expr->name, "argc") == 0) {
             fprintf(out, "    mov rax, [rel ess_argc]\n");
         } else if (strcmp(expr->name, "argv") == 0) {
             emit_expr(out, expr->args[0], "rdx");
@@ -288,6 +392,19 @@ static void emit_expr(FILE *out, const Expr *expr, const char *reg)
     }
 }
 
+static void emit_str_operand(FILE *out, const Expr *expr)
+{
+    if (expr->kind == EXPR_STRING) {
+        /* Convert a raw string literal into a session str value. */
+        fprintf(out, "    lea rdi, [rel str_%zu]\n", expr->string_index);
+        fprintf(out, "    mov rsi, %zu\n", expr->string_length);
+        emit_arena_ctx(out, expr->base_slot, expr->used_slot, expr->capacity);
+        fprintf(out, "    call ess_str_from_bytes\n");
+        return;
+    }
+    emit_expr(out, expr, "rax");
+}
+
 static void emit_epilogue(FILE *out)
 {
     fprintf(out, "    mov rsp, rbp\n");
@@ -336,9 +453,16 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
 
     switch (stmt->kind) {
     case STMT_LET:
-        emit_expr(out, &stmt->value, "rax");
-        if (stmt->type != TYPE_PTR && endian_needs_swap(stmt->endian, stmt->width)) {
-            emit_byte_swap(out, "rax", width_bytes(stmt->width));
+        if (stmt->type == TYPE_STR) {
+            emit_str_operand(out, &stmt->value);
+        } else if (stmt->type == TYPE_VEC) {
+            emit_expr(out, &stmt->value, "rax");
+        } else {
+            emit_expr(out, &stmt->value, "rax");
+            if (stmt->type != TYPE_PTR &&
+                endian_needs_swap(stmt->endian, stmt->width)) {
+                emit_byte_swap(out, "rax", width_bytes(stmt->width));
+            }
         }
         fprintf(out, "    mov [rbp-%zu], rax\n", slot_offset(stmt->slot));
         break;
@@ -352,6 +476,16 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
 
     case STMT_ASSIGN: {
         const char *target = stmt->reg_name != NULL ? stmt->reg_name : "rax";
+        if (stmt->type == TYPE_STR) {
+            emit_str_operand(out, &stmt->value);
+            fprintf(out, "    mov [rbp-%zu], rax\n", slot_offset(stmt->slot));
+            break;
+        }
+        if (stmt->type == TYPE_VEC) {
+            emit_expr(out, &stmt->value, "rax");
+            fprintf(out, "    mov [rbp-%zu], rax\n", slot_offset(stmt->slot));
+            break;
+        }
         emit_expr(out, &stmt->value, target);
         if (stmt->type != TYPE_PTR && endian_needs_swap(stmt->endian, stmt->width)) {
             emit_byte_swap(out, target, width_bytes(stmt->width));
@@ -362,7 +496,36 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
         break;
     }
 
+    case STMT_VEC_PUSH:
+        /* vec.push(value): append one scalar, growing inside the session. */
+        emit_expr(out, &stmt->value, "rsi");
+        fprintf(out, "    mov rdi, [rbp-%zu]\n", slot_offset(stmt->slot));
+        emit_arena_ctx(out, stmt->base_slot, stmt->used_slot, stmt->capacity);
+        fprintf(out, "    call ess_vec_push\n");
+        break;
+
     case STMT_INDEX_SET:
+        if (stmt->base_is_vec) {
+            /* vec<T>[i] = x scales the index by element width. */
+            emit_expr(out, &stmt->index, "r10");
+            if (stmt->elem_size > 1) {
+                fprintf(out, "    imul r10, %d\n", stmt->elem_size);
+            }
+            emit_expr(out, &stmt->value, "rax");
+            fprintf(out, "    mov rdx, [rbp-%zu]\n", slot_offset(stmt->slot));
+            fprintf(out, "    mov rdx, [rdx]\n");      /* data pointer */
+            fprintf(out, "    add rdx, r10\n");
+            if (stmt->elem_size == 2) {
+                fprintf(out, "    mov [rdx], ax\n");
+            } else if (stmt->elem_size == 4) {
+                fprintf(out, "    mov [rdx], eax\n");
+            } else if (stmt->elem_size == 8) {
+                fprintf(out, "    mov [rdx], rax\n");
+            } else {
+                fprintf(out, "    mov [rdx], al\n");
+            }
+            break;
+        }
         emit_expr(out, &stmt->index, "r10"); /* survives value evaluation */
         emit_expr(out, &stmt->value, "rax");
         if (endian_needs_swap(stmt->endian, stmt->elem_size * 8)) {
@@ -398,7 +561,7 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
     case STMT_CALL: {
         const char *helper = "ess_sys_write";
         if (strcmp(stmt->name, "send_buffer") == 0) {
-            /* Phase 3 ownership sink: consumes the value, emits no code. */
+            /* Ownership sink: consumes the value, emits no code. */
             fprintf(out, "    ; send_buffer consumed ownership\n");
             break;
         }
@@ -415,6 +578,7 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
 
     case STMT_RET:
         emit_expr(out, &stmt->value, "rax");
+        emit_session_cleanup_all(out);
         emit_epilogue(out);
         break;
 
@@ -428,6 +592,44 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
         if (stmt->stack_bytes > 0) {
             fprintf(out, "    add rsp, %zu\n", stmt->stack_bytes); /* scope exit */
         }
+        break;
+
+    case STMT_HIGH:
+    case STMT_LOW:
+        if (stmt->stack_bytes > 0) {
+            fprintf(out, "    sub rsp, %zu\n", stmt->stack_bytes);
+        }
+        for (i = 0; i < stmt->body_count; ++i) {
+            emit_stmt(out, &stmt->body[i]);
+        }
+        if (stmt->stack_bytes > 0) {
+            fprintf(out, "    add rsp, %zu\n", stmt->stack_bytes); /* scope exit */
+        }
+        break;
+
+    case STMT_SESSION:
+        fprintf(out, "    sub rsp, %zu\n", stmt->stack_bytes);
+        fprintf(out, "    mov rdi, %lld\n", stmt->capacity);
+        fprintf(out, "    call ess_arena_create\n");
+        fprintf(out, "    mov [rbp-%zu], rax\n", slot_offset(stmt->base_slot));
+        fprintf(out, "    mov qword [rbp-%zu], 0\n", slot_offset(stmt->used_slot));
+        if (session_runtime_depth < MAX_SESSION_NESTING) {
+            session_frames[session_runtime_depth].base_slot = stmt->base_slot;
+            session_frames[session_runtime_depth].used_slot = stmt->used_slot;
+            session_frames[session_runtime_depth].capacity = stmt->capacity;
+            ++session_runtime_depth;
+        }
+        for (i = 0; i < stmt->body_count; ++i) {
+            emit_stmt(out, &stmt->body[i]);
+        }
+        /* Session teardown releases every high-level allocation at once. */
+        if (session_runtime_depth > 0) {
+            --session_runtime_depth;
+        }
+        emit_session_destroy(out, stmt->base_slot, stmt->capacity);
+        fprintf(out, "    mov qword [rbp-%zu], 0\n", slot_offset(stmt->base_slot));
+        fprintf(out, "    mov qword [rbp-%zu], 0\n", slot_offset(stmt->used_slot));
+        fprintf(out, "    add rsp, %zu\n", stmt->stack_bytes);
         break;
 
     case STMT_ARENA:
@@ -556,6 +758,7 @@ int codegen_x86_64(FILE *out, const Program *program, char *err, size_t err_size
     (void)err_size;
 
     label_counter = 0;
+    session_runtime_depth = 0;
     fprintf(out, "; Generated by essc -- E// x86-64 backend\n");
     fprintf(out, "default rel\n\n");
 

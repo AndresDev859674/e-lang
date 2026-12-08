@@ -1,4 +1,4 @@
-// Phase 7: endian byte order through the portable bytecode VM.
+// Endian byte order through the portable bytecode VM.
 // The native backend swaps with bswap/rol at the memory boundary; the VM uses
 // the sign of the encoded element size to apply the same byte order. The
 // emitted bytes must be big-endian for be_u32 and little-endian for le_u32.

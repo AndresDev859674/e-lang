@@ -1,4 +1,4 @@
-// Phase 5: bytecode backend + E//VM. Variables, lexical scopes, arenas,
+// Bytecode backend + E//VM. Variables, lexical scopes, arenas,
 // indexed stores, strings, writes and basic arithmetic all run in bytecode.
 fn main() -> u64 {
     let msg: ptr<u8> = "VM OK\n";

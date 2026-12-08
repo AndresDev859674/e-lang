@@ -1,4 +1,4 @@
-// Phase 4: registers, fixed-width types, bitstructs, raw opcodes, inline asm.
+// Registers, fixed-width types, bitstructs, raw opcodes, inline asm.
 bitstruct Flags {
     low: u4;
     pad: 4;   // zero-filled padding

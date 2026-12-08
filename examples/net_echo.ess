@@ -1,4 +1,4 @@
-// Phase 7: minimal TCP echo server.
+// Minimal TCP echo server.
 // Demonstrates socket/bind/listen/accept syscalls, byte-addressed sockaddr
 // construction, and a per-connection arena with deterministic cleanup.
 // Usage: net_echo [port] [connections]

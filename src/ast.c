@@ -110,8 +110,15 @@ static void ast_free_expr(Expr *expr)
         free(expr->items[i]);
     }
     free(expr->items);
+    for (i = 0; i < expr->arg_count; ++i) {
+        ast_free_expr(expr->args[i]);
+        free(expr->args[i]);
+    }
+    free(expr->args);
+    free(expr->field);
     if (expr->kind == EXPR_IDENT || expr->kind == EXPR_INDEX ||
-        expr->kind == EXPR_MOVE || expr->kind == EXPR_BITPACK) {
+        expr->kind == EXPR_MOVE || expr->kind == EXPR_BITPACK ||
+        expr->kind == EXPR_FIELD || expr->kind == EXPR_BUILTIN) {
         free(expr->name);
     }
 }
@@ -123,6 +130,7 @@ static void ast_free_stmt(Stmt *stmt)
     free(stmt->reg_name);
     ast_free_expr(&stmt->value);
     ast_free_expr(&stmt->index);
+    ast_free_expr(&stmt->cond);
     for (i = 0; i < stmt->arg_count; ++i) {
         ast_free_expr(&stmt->args[i]);
     }

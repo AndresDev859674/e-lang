@@ -52,9 +52,10 @@ static void free_expr(Expr *expr)
         free(expr->args[i]);
     }
     free(expr->args);
+    free(expr->field);
     if (expr->kind == EXPR_IDENT || expr->kind == EXPR_INDEX ||
         expr->kind == EXPR_MOVE || expr->kind == EXPR_BITPACK ||
-        expr->kind == EXPR_BUILTIN) {
+        expr->kind == EXPR_FIELD || expr->kind == EXPR_BUILTIN) {
         free(expr->name);
     }
 }
@@ -103,17 +104,30 @@ static int expect(Parser *p, TokenKind kind, const char *what, const Token **out
     return 1;
 }
 
-static int parse_type(Parser *p, EssType *out_type, int *out_width,
-                      int *out_endian)
+static int parse_type_full(Parser *p, EssType *out_type, int *out_width,
+                           int *out_endian, int *out_elem_type,
+                           int *out_elem_width)
 {
     const Token *token = peek(p);
     EssType inner;
     int width;
     int endian = ENDIAN_DEFAULT;
+    int inner_elem_type = TYPE_INVALID;
+    int inner_elem_width = 0;
+
+    *out_elem_type = TYPE_INVALID;
+    *out_elem_width = 0;
 
     if (token->kind != TOK_IDENT) {
         set_error(p, "line %d: expected type", token->line);
         return 0;
+    }
+    if (strcmp(token->text, "str") == 0) {
+        *out_type = TYPE_STR;
+        *out_width = 8;
+        *out_endian = ENDIAN_DEFAULT;
+        ++p->pos;
+        return 1;
     }
     if (strcmp(token->text, "u8") == 0 || strcmp(token->text, "u16") == 0 ||
         strcmp(token->text, "u64") == 0) {
@@ -180,7 +194,8 @@ static int parse_type(Parser *p, EssType *out_type, int *out_width,
         if (!expect(p, TOK_LT, "'<'", NULL)) {
             return 0;
         }
-        if (!parse_type(p, &inner, &width, &endian)) {
+        if (!parse_type_full(p, &inner, &width, &endian, &inner_elem_type,
+                             &inner_elem_width)) {
             return 0;
         }
         if ((inner != TYPE_U8 && inner != TYPE_U16 && inner != TYPE_UINT &&
@@ -197,8 +212,43 @@ static int parse_type(Parser *p, EssType *out_type, int *out_width,
         *out_endian = endian;
         return 1;
     }
+    if (strcmp(token->text, "vec") == 0) {
+        ++p->pos;
+        if (!expect(p, TOK_LT, "'<'", NULL)) {
+            return 0;
+        }
+        if (!parse_type_full(p, &inner, &width, &endian, &inner_elem_type,
+                             &inner_elem_width)) {
+            return 0;
+        }
+        if ((inner != TYPE_U8 && inner != TYPE_U16 && inner != TYPE_UINT &&
+             inner != TYPE_U64) ||
+            (width != 8 && width != 16 && width != 32 && width != 64)) {
+            set_error(p, "line %d: vec<T> element must be u8/u16/u32/u64",
+                      token->line);
+            return 0;
+        }
+        if (!expect(p, TOK_GT, "'>'", NULL)) {
+            return 0;
+        }
+        *out_type = TYPE_VEC;
+        *out_width = 8;
+        *out_endian = ENDIAN_DEFAULT;
+        *out_elem_type = (int)inner;
+        *out_elem_width = width;
+        return 1;
+    }
     set_error(p, "line %d: unknown type '%s'", token->line, token->text);
     return 0;
+}
+
+static int parse_type(Parser *p, EssType *out_type, int *out_width,
+                      int *out_endian)
+{
+    int elem_type;
+    int elem_width;
+    return parse_type_full(p, out_type, out_width, out_endian,
+                           &elem_type, &elem_width);
 }
 
 static int add_pack_item(Expr *expr, Expr *item)
@@ -223,6 +273,7 @@ static int builtin_argc(const char *name)
     if (strcmp(name, "sys_accept") == 0) return 3;
     if (strcmp(name, "sys_setsockopt") == 0) return 5;
     if (strcmp(name, "rdtsc") == 0) return 0;
+    if (strcmp(name, "vec_new") == 0) return 0;
     return -1;
 }
 
@@ -305,6 +356,7 @@ static int parse_primary(Parser *p, Expr *out)
     if (token->kind == TOK_STR) {
         out->kind = EXPR_STRING;
         out->string_index = ast_add_string(p->program, token->str, token->str_len);
+        out->string_length = token->str_len;
         ++p->pos;
         return 1;
     }
@@ -372,6 +424,21 @@ static int parse_primary(Parser *p, Expr *out)
                 return 0;
             }
             out->sub = sub;
+        }
+        if (peek(p)->kind == TOK_DOT) {
+            const Token *field_name;
+            ++p->pos;
+            if (!expect(p, TOK_IDENT, "field name after '.'", &field_name)) {
+                free_expr(out);
+                return 0;
+            }
+            if (out->kind == EXPR_INDEX) {
+                set_error(p, "line %d: field access on an indexed value", token->line);
+                free_expr(out);
+                return 0;
+            }
+            out->kind = EXPR_FIELD;
+            out->field = ess_strndup(field_name->text, strlen(field_name->text));
         }
         return 1;
     }
@@ -577,7 +644,8 @@ static int parse_stmt(Parser *p, Stmt *out)
             out->reg_name = ess_strndup(name->text, strlen(name->text));
         }
         if (!expect(p, TOK_COLON, "':'", NULL) ||
-            !parse_type(p, &out->type, &out->width, &out->endian) ||
+            !parse_type_full(p, &out->type, &out->width, &out->endian,
+                             &out->elem_type, &out->elem_width) ||
             !expect(p, TOK_EQ, "'='", NULL) || !parse_expr(p, &out->value) ||
             !expect(p, TOK_SEMI, "';'", NULL)) {
             goto stmt_error;
@@ -628,6 +696,26 @@ static int parse_stmt(Parser *p, Stmt *out)
         return 1;
     }
 
+    if (token->kind == TOK_AT) {
+        const Token *name;
+        ++p->pos;
+        if (!expect(p, TOK_IDENT, "'high' or 'low' after '@'", &name)) {
+            goto stmt_error;
+        }
+        if (strcmp(name->text, "high") == 0) {
+            out->kind = STMT_HIGH;
+        } else if (strcmp(name->text, "low") == 0) {
+            out->kind = STMT_LOW;
+        } else {
+            set_error(p, "line %d: unknown attribute '@%s'", name->line, name->text);
+            goto stmt_error;
+        }
+        if (!expect(p, TOK_LBRACE, "'{'", NULL) || !parse_block_body(p, out)) {
+            goto stmt_error;
+        }
+        return 1;
+    }
+
     if (token->kind == TOK_ARENA) {
         const Token *size;
         ++p->pos;
@@ -635,6 +723,20 @@ static int parse_stmt(Parser *p, Stmt *out)
             return 0;
         }
         out->kind = STMT_ARENA;
+        out->capacity = size->int_value;
+        if (!expect(p, TOK_LBRACE, "'{'", NULL) || !parse_block_body(p, out)) {
+            goto stmt_error;
+        }
+        return 1;
+    }
+
+    if (token->kind == TOK_SESSION) {
+        const Token *size;
+        ++p->pos;
+        if (!expect(p, TOK_INT, "session size", &size)) {
+            return 0;
+        }
+        out->kind = STMT_SESSION;
         out->capacity = size->int_value;
         if (!expect(p, TOK_LBRACE, "'{'", NULL) || !parse_block_body(p, out)) {
             goto stmt_error;
@@ -730,6 +832,25 @@ static int parse_stmt(Parser *p, Stmt *out)
     if (token->kind == TOK_IDENT) {
         out->name = ess_strndup(token->text, strlen(token->text));
         ++p->pos;
+        if (peek(p)->kind == TOK_DOT) {
+            const Token *method;
+            ++p->pos;
+            if (!expect(p, TOK_IDENT, "method name after '.'", &method)) {
+                goto stmt_error;
+            }
+            if (strcmp(method->text, "push") != 0) {
+                set_error(p, "line %d: unknown method '.%s'", method->line, method->text);
+                goto stmt_error;
+            }
+            out->kind = STMT_VEC_PUSH;
+            if (!expect(p, TOK_LPAREN, "'(' after '.push'", NULL) ||
+                !parse_expr(p, &out->value) ||
+                !expect(p, TOK_RPAREN, "')'", NULL) ||
+                !expect(p, TOK_SEMI, "';'", NULL)) {
+                goto stmt_error;
+            }
+            return 1;
+        }
         if (peek(p)->kind == TOK_LPAREN) {
             out->kind = STMT_CALL;
             ++p->pos;
@@ -781,15 +902,18 @@ stmt_error:
     return 0;
 }
 
-static int parse_function(Parser *p)
+static int parse_function(Parser *p, int mode)
 {
     Function function;
     const Token *name;
     size_t i;
     int width;
     int endian;
+    int elem_type;
+    int elem_width;
 
     memset(&function, 0, sizeof(function));
+    function.mode = mode;
     ++p->pos; /* 'fn' */
     if (!expect(p, TOK_IDENT, "function name", &name)) {
         return 0;
@@ -807,7 +931,8 @@ static int parse_function(Parser *p)
     if (!expect(p, TOK_ARROW, "'->'", NULL)) {
         goto function_error;
     }
-    if (!parse_type(p, &function.return_type, &width, &endian)) { /* width unused */
+    if (!parse_type_full(p, &function.return_type, &width, &endian,
+                         &elem_type, &elem_width)) {
         goto function_error;
     }
     if (function.return_type == TYPE_INVALID) {
@@ -883,6 +1008,12 @@ static int parse_bitstruct(Parser *p, int endian)
                 free(field.name);
                 goto field_error;
             }
+            if (field_type == TYPE_STR || field_type == TYPE_VEC) {
+                set_error(p, "line %d: high-level types are not allowed in bitstruct",
+                          field_name->line);
+                free(field.name);
+                goto field_error;
+            }
             field.width = width;
         }
         if (field.width < 1 || field.width > 64) {
@@ -948,22 +1079,44 @@ int parser_parse(const Token *tokens, size_t count, Program **out_program,
 
     while (peek(&parser)->kind != TOK_EOF) {
         if (peek(&parser)->kind == TOK_FN) {
-            if (!parse_function(&parser)) {
+            if (!parse_function(&parser, MODE_LOW)) {
                 goto error;
             }
         } else if (peek(&parser)->kind == TOK_AT) {
-            int endian = ENDIAN_DEFAULT;
-            if (!parse_endian_attribute(&parser, &endian)) {
-                goto error;
+            const Token *attr;
+            if (parser.pos + 1 < parser.count &&
+                peek(&parser)->kind == TOK_AT) {
+                attr = &parser.tokens[parser.pos + 1];
+            } else {
+                attr = NULL;
             }
-            if (peek(&parser)->kind != TOK_IDENT ||
-                strcmp(peek(&parser)->text, "bitstruct") != 0) {
-                set_error(&parser, "line %d: @endian must precede a bitstruct",
-                          peek(&parser)->line);
-                goto error;
-            }
-            if (!parse_bitstruct(&parser, endian)) {
-                goto error;
+            if (attr != NULL && attr->kind == TOK_IDENT &&
+                (strcmp(attr->text, "high") == 0 ||
+                 strcmp(attr->text, "low") == 0)) {
+                int mode = strcmp(attr->text, "high") == 0 ? MODE_HIGH : MODE_LOW;
+                parser.pos += 2; /* '@' + mode name */
+                if (peek(&parser)->kind != TOK_FN) {
+                    set_error(&parser, "line %d: expected 'fn' after '@high'/'@low'",
+                              peek(&parser)->line);
+                    goto error;
+                }
+                if (!parse_function(&parser, mode)) {
+                    goto error;
+                }
+            } else {
+                int endian = ENDIAN_DEFAULT;
+                if (!parse_endian_attribute(&parser, &endian)) {
+                    goto error;
+                }
+                if (peek(&parser)->kind != TOK_IDENT ||
+                    strcmp(peek(&parser)->text, "bitstruct") != 0) {
+                    set_error(&parser, "line %d: @endian must precede a bitstruct",
+                              peek(&parser)->line);
+                    goto error;
+                }
+                if (!parse_bitstruct(&parser, endian)) {
+                    goto error;
+                }
             }
         } else if (peek(&parser)->kind == TOK_IDENT &&
                    strcmp(peek(&parser)->text, "bitstruct") == 0) {

@@ -1,4 +1,4 @@
-// Phase 7: native zero-overhead endianness.
+// Native zero-overhead endianness.
 // Verifies explicit be_*/le_* types, @endian(big|little) bitstructs, and the
 // --endian=big default by storing values into raw memory and inspecting bytes.
 //

@@ -1,4 +1,4 @@
-// Negative Phase 3 test: escaping an arena pointer must be a compile-time error.
+// Negative test: escaping an arena pointer must be a compile-time error.
 fn main() -> u64 {
     arena 64 {
         let p: ptr<u8> = alloc(8);

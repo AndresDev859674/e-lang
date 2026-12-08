@@ -329,7 +329,7 @@ Even with those limits, the bytecode path is useful:
 - It gives a portable artifact for environments where running `nasm`/`ld` is undesirable.
 - It is small enough to audit: the reader/writer is about 200 lines and the interpreter about 280.
 
-The Phase 5 tests compile `examples/vm_test.ess` both ways and compare output byte-for-byte. The Phase 7 endian tests do the same for `examples/endian_vm_test.ess`:
+The Bytecode tests compile `examples/vm_test.ess` both ways and compare output byte-for-byte. The Endian tests do the same for `examples/endian_vm_test.ess`:
 
 ```console
 $ ./essc --vm examples/endian_vm_test.ess | od -An -tx1 | tr -d ' \n'

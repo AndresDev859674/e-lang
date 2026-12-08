@@ -5,9 +5,9 @@
 
 #include <stddef.h>
 
-/* Phase 2 checks: names exist, arenas are not used after their scope closes,
- * and alloc is only used inside an arena. Type widening/raw addresses are
- * deliberately allowed; use-after-move belongs to Phase 3. */
+/* Static checks: names exist, arenas are not used after their scope closes,
+ * alloc is only used inside an arena, moved values are not reused, and
+ * @high constructs require @high mode plus an enclosing session. */
 int analyzer_analyze(const Program *program, char *err, size_t err_size);
 
 #endif /* ESS_ANALYZER_H */

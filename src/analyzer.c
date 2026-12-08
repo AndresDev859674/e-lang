@@ -15,10 +15,12 @@ typedef struct {
     EssType type;
     size_t slot;
     long long arena_id;         /* -1: not allocated from an arena */
-    const char *reg_name;       /* Phase 4: physical register binding */
-    int width;                  /* Phase 4: fixed bit width (pointee for ptr) */
+    const char *reg_name;       /* physical register binding */
+    int width;                  /* fixed bit width (pointee for ptr) */
     int endian;                 /* resolved byte order (pointee for ptr) */
-    int moved;                  /* Phase 3: ownership transferred away */
+    int elem_width;             /* vec<T>: element bit width */
+    int elem_type;              /* vec<T>: element type */
+    int moved;                  /* ownership transferred away */
     int line;
 } Symbol;
 
@@ -32,6 +34,7 @@ typedef struct {
     size_t used_slot;
     long long capacity;
     int active;
+    int is_session;             /* session arena backing @high constructs */
 } Arena;
 
 typedef struct {
@@ -52,6 +55,9 @@ typedef struct {
 
     Expired expired[MAX_SYMBOLS];
     size_t expired_count;
+
+    int mode;                   /* HybridMode: @low or @high */
+    size_t session_depth;       /* active session arenas */
 } Ctx;
 
 static void set_error(char *err, size_t err_size, const char *fmt, ...)
@@ -193,9 +199,61 @@ static void declare(Ctx *ctx, const char *name, EssType type, size_t slot,
     ctx->symbols[ctx->symbol_count].reg_name = reg_name;
     ctx->symbols[ctx->symbol_count].width = width;
     ctx->symbols[ctx->symbol_count].endian = endian;
+    ctx->symbols[ctx->symbol_count].elem_width = 0;
+    ctx->symbols[ctx->symbol_count].elem_type = TYPE_INVALID;
     ctx->symbols[ctx->symbol_count].moved = 0;
     ctx->symbols[ctx->symbol_count].line = line;
     ++ctx->symbol_count;
+}
+
+static int check_high(Ctx *ctx, int line, const char *what,
+                      char *err, size_t err_size)
+{
+    if (ctx->mode != MODE_HIGH) {
+        set_error(err, err_size,
+                  "line %d: high-level construct '%s' forbidden in @low mode",
+                  line, what);
+        return 0;
+    }
+    if (ctx->session_depth == 0) {
+        set_error(err, err_size,
+                  "line %d: '%s' requires an enclosing session", line, what);
+        return 0;
+    }
+    return 1;
+}
+
+static Arena *innermost_session(Ctx *ctx)
+{
+    size_t i = ctx->arena_depth;
+    while (i > 0) {
+        size_t index = ctx->arena_stack[i - 1];
+        --i;
+        if (ctx->arenas[index].active && ctx->arenas[index].is_session) {
+            return &ctx->arenas[index];
+        }
+    }
+    return NULL;
+}
+
+static int check_high_expr(Ctx *ctx, int line, const char *what, Expr *expr,
+                           char *err, size_t err_size)
+{
+    Arena *session;
+    if (!check_high(ctx, line, what, err, err_size)) {
+        return 0;
+    }
+    session = innermost_session(ctx);
+    if (session == NULL) {
+        set_error(err, err_size,
+                  "line %d: '%s' requires an enclosing session", line, what);
+        return 0;
+    }
+    expr->base_slot = session->base_slot;
+    expr->used_slot = session->used_slot;
+    expr->capacity = session->capacity;
+    expr->arena_id = -1;        /* session storage, not an arena pointer */
+    return 1;
 }
 
 static int builtin_argc(const char *name)
@@ -212,6 +270,7 @@ static int builtin_argc(const char *name)
     if (strcmp(name, "sys_accept") == 0) return 3;
     if (strcmp(name, "sys_setsockopt") == 0) return 5;
     if (strcmp(name, "rdtsc") == 0) return 0;
+    if (strcmp(name, "vec_new") == 0) return 0;
     return -1;
 }
 
@@ -224,9 +283,96 @@ static long long expr_owner(const Expr *expr)
     return -1;
 }
 
+static int expr_is_string_literal(const Expr *expr)
+{
+    return expr->kind == EXPR_STRING;
+}
+
+static int expr_is_str(const Expr *expr)
+{
+    return expr->type == TYPE_STR ||
+           (expr->kind == EXPR_BINARY && expr->str_concat);
+}
+
+static int expr_accepts_str(const Expr *expr)
+{
+    return expr_is_string_literal(expr) || expr_is_str(expr);
+}
+
+static int check_expr(Ctx *ctx, Expr *expr, char *err, size_t err_size);
+static int check_str_expr(Ctx *ctx, Expr *expr, char *err, size_t err_size);
+static void attach_string_conversion(Ctx *ctx, Expr *expr);
+
+static int check_str_operand(const Expr *expr, char *err, size_t err_size)
+{
+    if (expr_accepts_str(expr)) {
+        return 1;
+    }
+    set_error(err, err_size, "line %d: '+' needs str operands for concatenation",
+              expr->line);
+    return 0;
+}
+
+static int check_str_expr(Ctx *ctx, Expr *expr, char *err, size_t err_size)
+{
+    if (expr->kind == EXPR_STRING) {
+        if (!check_high_expr(ctx, expr->line, "str", expr, err, err_size)) {
+            return 0;
+        }
+        attach_string_conversion(ctx, expr);
+        return 1;
+    }
+
+    if (expr->kind == EXPR_BINARY && expr->op == BINOP_ADD) {
+        expr->str_concat = 1;
+        if (!check_high_expr(ctx, expr->line, "str", expr, err, err_size)) {
+            return 0;
+        }
+        if (!check_str_expr(ctx, expr->sub, err, err_size) ||
+            !check_str_expr(ctx, expr->right, err, err_size)) {
+            return 0;
+        }
+        return 1;
+    }
+
+    if (expr->kind == EXPR_IDENT || expr->kind == EXPR_MOVE) {
+        if (!check_expr(ctx, expr, err, err_size)) {
+            return 0;
+        }
+        if (expr->type == TYPE_STR) {
+            return 1;
+        }
+    }
+
+    set_error(err, err_size, "line %d: '+' needs str operands for concatenation",
+              expr->line);
+    return 0;
+}
+
+static void attach_string_conversion(Ctx *ctx, Expr *expr)
+{
+    Arena *session;
+    if (expr->kind != EXPR_STRING) {
+        return;
+    }
+    session = innermost_session(ctx);
+    if (session == NULL) {
+        return;
+    }
+    expr->base_slot = session->base_slot;
+    expr->used_slot = session->used_slot;
+    expr->capacity = session->capacity;
+    expr->arena_id = -1;
+}
+
 static int check_expr(Ctx *ctx, Expr *expr, char *err, size_t err_size)
 {
     Symbol *symbol;
+
+    if (expr->kind == EXPR_BINARY && expr->op == BINOP_ADD &&
+        expr->str_concat) {
+        return check_str_expr(ctx, expr, err, err_size);
+    }
 
     switch (expr->kind) {
     case EXPR_INT:
@@ -247,9 +393,34 @@ static int check_expr(Ctx *ctx, Expr *expr, char *err, size_t err_size)
         return check_expr(ctx, expr->sub, err, err_size);
     }
 
-    case EXPR_BINARY:
-        return check_expr(ctx, expr->sub, err, err_size) &&
-               check_expr(ctx, expr->right, err, err_size);
+    case EXPR_BINARY: {
+        int left_str;
+        int right_str;
+        if (!check_expr(ctx, expr->sub, err, err_size) ||
+            !check_expr(ctx, expr->right, err, err_size)) {
+            return 0;
+        }
+        left_str = expr_is_str(expr->sub);
+        right_str = expr_is_str(expr->right);
+        if (expr->op == BINOP_ADD &&
+            (expr->str_concat || left_str || right_str ||
+             (expr_is_string_literal(expr->sub) &&
+              (right_str || expr->str_concat)) ||
+             (expr_is_string_literal(expr->right) &&
+              (left_str || expr->str_concat)))) {
+            expr->str_concat = 1;
+            if (!check_high_expr(ctx, expr->line, "str", expr, err, err_size)) {
+                return 0;
+            }
+            if (!check_str_operand(expr->sub, err, err_size) ||
+                !check_str_operand(expr->right, err, err_size)) {
+                return 0;
+            }
+            attach_string_conversion(ctx, expr->sub);
+            attach_string_conversion(ctx, expr->right);
+        }
+        return 1;
+    }
 
     case EXPR_BITPACK: {
         const BitStruct *layout = ast_find_bitstruct(ctx->program, expr->name);
@@ -319,13 +490,86 @@ static int check_expr(Ctx *ctx, Expr *expr, char *err, size_t err_size)
             return 0;
         }
         if (expr->kind == EXPR_INDEX) {
+            if (symbol->type == TYPE_VEC) {
+                if (!check_high(ctx, expr->line, "vec<T>", err, err_size)) {
+                    return 0;
+                }
+                expr->base_is_vec = 1;
+                expr->elem_size = symbol->elem_width / 8;
+                expr->type = symbol->elem_type;
+                expr->width = symbol->elem_width;
+            }
             return check_expr(ctx, expr->sub, err, err_size);
         }
         return 1;
 
+    case EXPR_FIELD: {
+        /* base name, field name */
+        if (!resolve(ctx, expr->name, expr->line, &symbol, err, err_size)) {
+            return 0;
+        }
+        expr->slot = symbol->slot;
+        expr->reg_name = symbol->reg_name;
+        if (symbol->arena_id > 0 &&
+            !ctx->arenas[(size_t)symbol->arena_id - 1].active) {
+            set_error(err, err_size, "line %d: arena pointer '%s' out of scope",
+                      expr->line, expr->name);
+            return 0;
+        }
+        if (symbol->type == TYPE_STR) {
+            if (!check_high(ctx, expr->line, "str", err, err_size)) {
+                return 0;
+            }
+            if (strcmp(expr->field, "ptr") == 0) {
+                expr->type = TYPE_PTR;
+                expr->width = 8;
+                expr->endian = ENDIAN_DEFAULT;
+                expr->elem_size = 1;
+            } else if (strcmp(expr->field, "len") == 0) {
+                expr->type = TYPE_U64;
+                expr->width = 64;
+                expr->endian = ENDIAN_DEFAULT;
+            } else {
+                set_error(err, err_size, "line %d: unknown str field '.%s'",
+                          expr->line, expr->field);
+                return 0;
+            }
+        } else if (symbol->type == TYPE_VEC) {
+            if (!check_high(ctx, expr->line, "vec<T>", err, err_size)) {
+                return 0;
+            }
+            if (strcmp(expr->field, "len") == 0) {
+                expr->type = TYPE_U64;
+                expr->width = 64;
+                expr->endian = ENDIAN_DEFAULT;
+            } else {
+                set_error(err, err_size, "line %d: unknown vec field '.%s'",
+                          expr->line, expr->field);
+                return 0;
+            }
+        } else {
+            set_error(err, err_size, "line %d: '%s' has no field '.%s'",
+                      expr->line, expr->name, expr->field);
+            return 0;
+        }
+        return 1;
+    }
+
     case EXPR_BUILTIN: {
         int expected = builtin_argc(expr->name);
         size_t i;
+        if (strcmp(expr->name, "vec_new") == 0) {
+            if (expr->arg_count != 0) {
+                set_error(err, err_size, "line %d: vec_new needs 0 arguments",
+                          expr->line);
+                return 0;
+            }
+            if (!check_high_expr(ctx, expr->line, "vec<T>", expr, err,
+                                 err_size)) {
+                return 0;
+            }
+            return 1;
+        }
         if (expected < 0 || expr->arg_count != (size_t)expected) {
             set_error(err, err_size, "line %d: bad call to '%s'",
                       expr->line, expr->name != NULL ? expr->name : "builtin");
@@ -356,6 +600,8 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
             ++locals;
         } else if (body[i].kind == STMT_ARENA) {
             locals += 2; /* base pointer + used offset */
+        } else if (body[i].kind == STMT_SESSION) {
+            locals += 2; /* session base pointer + used offset */
         }
     }
     *out_stack_bytes = ((locals + 1) / 2) * 16;
@@ -365,7 +611,21 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
         Stmt *stmt = &body[i];
         switch (stmt->kind) {
         case STMT_LET:
-            if (!check_expr(ctx, &stmt->value, err, err_size)) {
+            if (stmt->type == TYPE_STR) {
+                if (!check_high(ctx, stmt->line, "str", err, err_size)) {
+                    return 0;
+                }
+                if (!check_str_expr(ctx, &stmt->value, err, err_size)) {
+                    return 0;
+                }
+            } else if (stmt->type == TYPE_VEC) {
+                if (!check_high(ctx, stmt->line, "vec<T>", err, err_size)) {
+                    return 0;
+                }
+                if (!check_expr(ctx, &stmt->value, err, err_size)) {
+                    return 0;
+                }
+            } else if (!check_expr(ctx, &stmt->value, err, err_size)) {
                 return 0;
             }
             stmt->endian = resolve_endian(ctx, stmt->endian);
@@ -373,9 +633,33 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
             declare(ctx, stmt->name, stmt->type, stmt->slot,
                     expr_owner(&stmt->value), NULL, stmt->width, stmt->endian,
                     stmt->line);
+            if (ctx->symbol_count > 0) {
+                Symbol *symbol = &ctx->symbols[ctx->symbol_count - 1];
+                symbol->elem_width = stmt->elem_width;
+                symbol->elem_type = stmt->elem_type;
+            }
+            if (stmt->type == TYPE_VEC) {
+                stmt->elem_size = stmt->elem_width / 8;
+                if (stmt->value.kind == EXPR_BUILTIN &&
+                    strcmp(stmt->value.name, "vec_new") == 0) {
+                    stmt->value.elem_size = stmt->elem_width / 8;
+                }
+            }
             break;
 
         case STMT_REG:
+            if (stmt->type == TYPE_STR || stmt->type == TYPE_VEC) {
+                if (ctx->mode != MODE_HIGH) {
+                    set_error(err, err_size,
+                              "line %d: high-level construct '%s' forbidden in @low mode",
+                              stmt->line, stmt->type == TYPE_STR ? "str" : "vec<T>");
+                } else {
+                    set_error(err, err_size,
+                              "line %d: high-level type cannot bind a CPU register",
+                              stmt->line);
+                }
+                return 0;
+            }
             if (!is_register(stmt->reg_name)) {
                 set_error(err, err_size, "line %d: unknown register '%s'",
                           stmt->line, stmt->reg_name);
@@ -401,7 +685,21 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
                           stmt->line, stmt->name);
                 return 0;
             }
-            if (!check_expr(ctx, &stmt->value, err, err_size)) {
+            if (lhs->type == TYPE_STR) {
+                if (!check_high(ctx, stmt->line, "str", err, err_size)) {
+                    return 0;
+                }
+                if (!check_str_expr(ctx, &stmt->value, err, err_size)) {
+                    return 0;
+                }
+            } else if (lhs->type == TYPE_VEC) {
+                if (!check_high(ctx, stmt->line, "vec<T>", err, err_size)) {
+                    return 0;
+                }
+                if (!check_expr(ctx, &stmt->value, err, err_size)) {
+                    return 0;
+                }
+            } else if (!check_expr(ctx, &stmt->value, err, err_size)) {
                 return 0;
             }
             stmt->slot = lhs->slot;
@@ -468,6 +766,40 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
             }
             break;
 
+        case STMT_VEC_PUSH: {
+            Symbol *base;
+            Arena *session;
+            if (!check_high(ctx, stmt->line, "vec<T>", err, err_size)) {
+                return 0;
+            }
+            if (!resolve(ctx, stmt->name, stmt->line, &base, err, err_size)) {
+                return 0;
+            }
+            if (base->type != TYPE_VEC) {
+                set_error(err, err_size, "line %d: '%s' is not vec<T>",
+                          stmt->line, stmt->name);
+                return 0;
+            }
+            if (!check_expr(ctx, &stmt->value, err, err_size)) {
+                return 0;
+            }
+            session = innermost_session(ctx);
+            if (session == NULL) {
+                set_error(err, err_size,
+                          "line %d: 'vec<T>' requires an enclosing session",
+                          stmt->line);
+                return 0;
+            }
+            stmt->slot = base->slot;
+            stmt->elem_size = base->elem_width / 8;
+            stmt->elem_width = base->elem_width;
+            stmt->elem_type = base->elem_type;
+            stmt->base_slot = session->base_slot;
+            stmt->used_slot = session->used_slot;
+            stmt->capacity = session->capacity;
+            break;
+        }
+
         case STMT_INDEX_SET: {
             Symbol *base;
             if (!resolve(ctx, stmt->name, stmt->line, &base, err, err_size)) {
@@ -483,6 +815,13 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
             stmt->elem_size = base->type == TYPE_PTR ? width_bytes(base->width) : 1;
             stmt->endian = base->type == TYPE_PTR
                 ? base->endian : ENDIAN_DEFAULT;
+            if (base->type == TYPE_VEC) {
+                if (!check_high(ctx, stmt->line, "vec<T>", err, err_size)) {
+                    return 0;
+                }
+                stmt->elem_size = base->elem_width / 8;
+                stmt->base_is_vec = 1;
+            }
             if (!check_expr(ctx, &stmt->index, err, err_size) ||
                 !check_expr(ctx, &stmt->value, err, err_size)) {
                 return 0;
@@ -503,6 +842,18 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
                 return 0;
             }
             break;
+
+        case STMT_HIGH:
+        case STMT_LOW: {
+            int saved_mode = ctx->mode;
+            ctx->mode = stmt->kind == STMT_HIGH ? MODE_HIGH : MODE_LOW;
+            if (!analyze_block(ctx, stmt->body, stmt->body_count,
+                               &stmt->stack_bytes, 0, err, err_size)) {
+                return 0;
+            }
+            ctx->mode = saved_mode;
+            break;
+        }
 
         case STMT_ARENA: {
             size_t index;
@@ -526,6 +877,38 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
             }
             stmt->stack_bytes = 16 + body_bytes;
             ctx->arenas[index].active = 0;
+            --ctx->arena_depth;
+            free_slot(ctx, stmt->base_slot);
+            free_slot(ctx, stmt->used_slot);
+            break;
+        }
+
+        case STMT_SESSION: {
+            size_t index;
+            size_t body_bytes;
+            if (ctx->arena_count >= MAX_ARENAS) {
+                set_error(err, err_size, "line %d: too many sessions", stmt->line);
+                return 0;
+            }
+            stmt->base_slot = alloc_slot(ctx);
+            stmt->used_slot = alloc_slot(ctx);
+            stmt->stack_bytes = 16;
+            index = ctx->arena_count++;
+            ctx->arenas[index].base_slot = stmt->base_slot;
+            ctx->arenas[index].used_slot = stmt->used_slot;
+            ctx->arenas[index].capacity = stmt->capacity;
+            ctx->arenas[index].active = 1;
+            ctx->arenas[index].is_session = 1;
+            ctx->arena_stack[ctx->arena_depth++] = index;
+            ctx->session_depth++;
+            if (!analyze_block(ctx, stmt->body, stmt->body_count,
+                               &body_bytes, 1, err, err_size)) {
+                return 0;
+            }
+            stmt->stack_bytes = 16 + body_bytes;
+            ctx->session_depth--;
+            ctx->arenas[index].active = 0;
+            ctx->arenas[index].is_session = 0;
             --ctx->arena_depth;
             free_slot(ctx, stmt->base_slot);
             free_slot(ctx, stmt->used_slot);
@@ -564,6 +947,7 @@ static int analyze_function(const Program *program, Function *function,
     Ctx ctx;
     memset(&ctx, 0, sizeof(ctx));
     ctx.program = program;
+    ctx.mode = function->mode;
     return analyze_block(&ctx, function->body, function->body_count,
                          &function->stack_bytes, 0, err, err_size);
 }
@@ -576,6 +960,17 @@ int analyzer_analyze(const Program *program, char *err, size_t err_size)
     for (i = 0; i < program->function_count; ++i) {
         const Function *fn = &program->functions[i];
         size_t j;
+        if (fn->mode != MODE_HIGH && fn->mode != MODE_LOW) {
+            set_error(err, err_size, "line %d: invalid hybrid mode", fn->line);
+            return 0;
+        }
+        if (fn->mode == MODE_LOW &&
+            (fn->return_type == TYPE_STR || fn->return_type == TYPE_VEC)) {
+            set_error(err, err_size,
+                      "line %d: high-level construct '%s' forbidden in @low mode",
+                      fn->line, fn->return_type == TYPE_STR ? "str" : "vec<T>");
+            return 0;
+        }
         for (j = 0; j < i; ++j) {
             if (strcmp(program->functions[j].name, fn->name) == 0) {
                 set_error(err, err_size, "line %d: duplicate function '%s'",

@@ -10,7 +10,9 @@ typedef enum {
     TYPE_U64,
     TYPE_UINT,              /* u1 .. u64, width in Expr/Stmt/Symbol */
     TYPE_BIN,               /* bin<N> */
-    TYPE_PTR                /* ptr<T>: width holds the target width */
+    TYPE_PTR,               /* ptr<T>: width holds the target width */
+    TYPE_STR,               /* session-backed dynamic string */
+    TYPE_VEC                /* session-backed dynamic array vec<T> */
 } EssType;
 
 /* Byte order is resolved by the analyzer: ENDIAN_DEFAULT means "use the
@@ -51,6 +53,7 @@ typedef enum {
     EXPR_MOVE,
     EXPR_BINARY,
     EXPR_BITPACK,
+    EXPR_FIELD,            /* str.ptr, str.len, vec.len */
     EXPR_BUILTIN           /* argc, argv, sys_open, sys_read, sys_run */
 } ExprKind;
 
@@ -66,6 +69,10 @@ typedef struct Expr {
     struct Expr **args;         /* BUILTIN arguments */
     size_t arg_count;           /* BUILTIN arguments */
     int op;                     /* BINARY: BinOp */
+    int str_concat;             /* BINARY: string concatenation on str */
+    size_t string_length;       /* EXPR_STRING: byte length */
+    char *field;                /* EXPR_FIELD: field name */
+    int base_is_vec;            /* INDEX: base is vec<T>, not ptr<T> */
     size_t slot;                /* resolved stack slot (IDENT / INDEX) */
     const char *reg_name;       /* non-NULL for register-bound variables */
     long long arena_id;         /* resolved arena owner, -1 for none */
@@ -91,6 +98,10 @@ typedef enum {
     STMT_RET,
     STMT_BLOCK,
     STMT_ARENA,
+    STMT_SESSION,           /* session <size> { ... } memory session */
+    STMT_HIGH,              /* @high { ... } lexical block */
+    STMT_LOW,               /* @low { ... } lexical block */
+    STMT_VEC_PUSH,          /* vec.push(value); */
     STMT_INDEX_SET,
     STMT_RAW,
     STMT_ASM,
@@ -105,33 +116,42 @@ struct Stmt {
     EssType type;               /* LET / REG / ASSIGN */
     int width;                  /* LET / REG / ASSIGN: fixed bit width */
     int endian;                 /* resolved byte order for stored values */
-    Expr value;                 /* LET / REG / ASSIGN / RET / INDEX_SET */
+    int elem_type;              /* LET vec<T>: element type */
+    int elem_width;             /* LET vec<T>: element bit width */
+    int elem_size;              /* INDEX_SET / VEC_PUSH: element width in bytes */
+    Expr value;                 /* LET / REG / ASSIGN / RET / INDEX_SET / VEC_PUSH */
     Expr index;                 /* INDEX_SET */
-    int elem_size;              /* INDEX_SET: pointee width in bytes */
+    int base_is_vec;            /* INDEX_SET: base is vec<T> */
     Expr *args;                 /* CALL */
     size_t arg_count;           /* CALL */
     Expr *bytes;                /* RAW: literal bytes */
     size_t byte_count;          /* RAW */
     char **asm_lines;           /* ASM: verbatim NASM lines */
     size_t asm_count;           /* ASM */
-    Stmt *body;                 /* BLOCK, ARENA, IF-then, WHILE */
-    size_t body_count;          /* BLOCK, ARENA, IF-then, WHILE */
+    Stmt *body;                 /* BLOCK, ARENA, SESSION, HIGH, LOW, IF-then, WHILE */
+    size_t body_count;          /* BLOCK, ARENA, SESSION, HIGH, LOW, IF-then, WHILE */
     Expr cond;                  /* IF, WHILE */
     Stmt *else_body;            /* IF */
     size_t else_count;          /* IF */
     size_t then_stack_bytes;    /* IF */
     size_t else_stack_bytes;    /* IF */
-    long long capacity;         /* ARENA */
+    long long capacity;         /* ARENA, SESSION */
     size_t base_slot;           /* ARENA */
     size_t used_slot;           /* ARENA */
-    size_t stack_bytes;         /* BLOCK, ARENA: locals allocated on entry */
+    size_t stack_bytes;         /* BLOCK, ARENA, SESSION, HIGH, LOW: locals on entry */
     size_t slot;                /* LET: resolved stack slot */
     int line;
 };
 
+typedef enum {
+    MODE_LOW = 0,               /* @low (default): bare-metal */
+    MODE_HIGH = 1               /* @high: session-backed ergonomics */
+} HybridMode;
+
 typedef struct {
     char *name;
     EssType return_type;
+    int mode;                   /* HybridMode: @low or @high */
     Stmt *body;
     size_t body_count;
     size_t stack_bytes;         /* prologue allocation for direct locals */
