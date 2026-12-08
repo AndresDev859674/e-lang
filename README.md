@@ -7,7 +7,7 @@
 **A small, brutally direct systems programming language that compiles to x86-64 assembly — no runtime, no libc, no build system, no ceremony.**
 
 <p align="center">
-  <img src="https://shields.io/badge/release-0.1.0-46B884?style=flat&labelColor=111111"></a>
+  <img src="https://shields.io/badge/release-0.2.0-46B884?style=flat&labelColor=111111"></a>
   <a href="LICENSE"><img alt="License: GPL v3" src="https://shields.io/badge/license-GPL%20v3-46B884?style=flat&labelColor=111111"></a>
 </p>
 
@@ -125,6 +125,7 @@ Everything below is exercised by `make test` and `make test-advanced` in this re
 | `examples/arena_test.ess` | scopes, nested arenas | `arena` / `OK` / `arena` / `Hi` / `arena ok` |
 | `examples/ownership_test.ess` | accepted move | `OK` / `ok` |
 | `examples/hw_test.ess` | registers, bitstructs, `opbin`, `raw`, `asm` | raw bytes `0A 03` then `ok` |
+| `examples/reg_scope_test.ess` | register bindings do not leak stack slots | `12` |
 | `examples/vm_test.ess` | native and bytecode execution | `VM OK` / `*VM OK` |
 | `examples/elf_reader.ess` | ELF64 header parsing | `ELF magic: 7f 45 4c 46`, `entry: 0x…` |
 | `examples/endian_test.ess` | every endian mode | `endian test passed` |
@@ -247,6 +248,9 @@ The commonly quoted “~14 ms” and “12 KB self-hosted compiler” are theref
 ├── docs/                    # the knowledge base
 ├── Makefile
 ├── LICENSE                  # GNU GPL v3.0
+├── SECURITY.md              # threat model and private vulnerability reporting
+├── CONTRIBUTING.md          # development, testing, and patch guidelines
+├── CODE_OF_CONDUCT.md       # community conduct and reporting
 └── README.md
 ```
 
@@ -289,6 +293,12 @@ Honesty is part of the design. The current implementation is intentionally small
 - There is no borrow checker. `move` and arena expiry are enforced; plain pointer copies are not tracked.
 
 These limits are documented with workarounds in the relevant chapters. They are the current edge of the implementation, not a promise of the final language.
+
+---
+
+## Security
+
+E// compiles and runs native code and is not a sandbox. See [`SECURITY.md`](SECURITY.md) for the memory-safety model, threat models for untrusted `.ess`/`.essb` input, and private vulnerability reporting.
 
 ---
 
