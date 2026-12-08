@@ -1,4 +1,4 @@
-// Phase 7: ELF64 header reader.
+// ELF64 header reader.
 // Opens a native binary, reads its 64-byte ELF64 header into an arena, then
 // reassembles the magic and entry point from little-endian header bytes using
 // bit-fields, and finally prints the entry point as a hex address.

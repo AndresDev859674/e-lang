@@ -142,24 +142,24 @@ This target:
 
 1. builds the compiler and VM,
 2. runs the self-hosting bootstrap,
-3. compiles and runs the phase 1–5 examples,
+3. compiles and runs the core language examples,
 4. checks that negative tests fail with the expected one-line diagnostics.
 
 Expected tail:
 
 ```text
-Phase 6 bootstrap passed: E// compiled E//, independent of C
-Phase 1 test passed: 'Hello World!', exit 0
-Phase 2 test passed: lexical scopes + arenas, exit 0
-Phase 3 test passed: move accepted, exit 0
-Phase 3 check: use-after-move rejected
-Phase 3 check: double move rejected
-Phase 3 check: out-of-scope arena pointer rejected
-Phase 3 example rejected: fail_move.ess (one line)
-Phase 3 example rejected: fail_scope.ess (one line)
-Phase 4 test passed: registers, bitstructs, raw opcodes, inline asm, exit 0
-Phase 5 test passed: essc --vm ran bytecode, exit 0
-Phase 5 test passed: essvm ran saved bytecode, exit 0
+Bootstrap passed: E// compiled E//, independent of C
+Hello test passed: 'Hello World!', exit 0
+Lexical scope test passed: lexical scopes + arenas, exit 0
+Move test passed: move accepted, exit 0
+Ownership check: use-after-move rejected
+Ownership check: double move rejected
+Ownership check: out-of-scope arena pointer rejected
+Ownership example rejected: fail_move.ess (one line)
+Ownership example rejected: fail_scope.ess (one line)
+Hardware test passed: registers, bitstructs, raw opcodes, inline asm, exit 0
+Bytecode test passed: essc --vm ran bytecode, exit 0
+Bytecode test passed: essvm ran saved bytecode, exit 0
 ```
 
 Then the advanced suite:
@@ -172,9 +172,9 @@ Expected tail:
 
 ```text
 Advanced examples built: elf_reader, net_echo, fib_bench, endian_test
-Phase 7 test passed: be/le types, @endian bitstructs, little default
-Phase 7 test passed: --endian=big changes default memory order
-Phase 7 test passed: VM and essvm honor be/le pointer byte order
+Advanced test passed: be/le types, @endian bitstructs, little default
+Advanced test passed: --endian=big changes default memory order
+Advanced test passed: VM and essvm honor be/le pointer byte order
 Advanced test passed: ELF64 magic + entry point parsed
 Advanced test passed: fib(60) benchmark
 Advanced test passed: TCP echo, 2 connections, per-connection arena

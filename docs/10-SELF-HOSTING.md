@@ -35,7 +35,7 @@ Hello World!
 `make bootstrap` performs all of the above and asserts the output:
 
 ```text
-Phase 6 bootstrap passed: E// compiled E//, independent of C
+Bootstrap passed: E// compiled E//, independent of C
 ```
 
 ## 2. Stage 1
@@ -184,7 +184,7 @@ Specifically:
 - **Stage2 supports one string.** Multiple literals, escapes beyond `n/t/r/0`, and all non-string constructs are ignored.
 - **Input is capped at 64 KiB.** A larger source is truncated before scanning.
 - **Paths are not quoted.** Stage1 and stage2 concatenate `argv` values directly into `nasm`/`ld` command lines. Paths with spaces or shell metacharacters fail or change meaning.
-- **No Phase 7 features.** The self-hosted path has no `be_*`/`le_*`, `@endian`, `--endian`, `bitstruct`, or `bitpack` support. Those live in the C reference compiler.
+- **No Advanced features.** The self-hosted path has no `be_*`/`le_*`, `@endian`, `--endian`, `bitstruct`, or `bitpack` support. Those live in the C reference compiler.
 - **No `--emit-asm`, `--vm`, or `--endian` flags.** Stage2 accepts only the four-argument shape and ignores `argv[2]`.
 
 The reference compiler is still the only way to compile the full language.
@@ -201,7 +201,7 @@ Writing the full compiler in E// is not just a matter of porting code. The curre
 - **No `malloc`/`realloc`.** `src/` relies on `ess_malloc`/`ess_realloc`; the E// runtime has only arena bump allocation.
 - **No string comparison or formatting.** Diagnostics and code emission would need hand-written loops, which is possible but verbose.
 
-A full self-host would require extending the language first, then writing the compiler in E// and reaching a fixed point (`stage2` compiles `essc.ess` to an identical-behaving `stage3`). The current chain is a deliberate Phase 6 milestone, not that fixed point.
+A full self-host would require extending the language first, then writing the compiler in E// and reaching a fixed point (`stage2` compiles `essc.ess` to an identical-behaving `stage3`). The current chain is a deliberate bootstrap milestone, not that fixed point.
 
 ## 7. Extending the bootstrap
 
@@ -228,7 +228,7 @@ bootstrap: $(TARGET)
 	@./$(BUILD_DIR)/essc_stage2 examples/hello.ess -o $(BUILD_DIR)/hello_self
 	@output="$$($(BUILD_DIR)/hello_self)" && \
 	  test "$$output" = "Hello World!" && \
-	  echo "Phase 6 bootstrap passed: E// compiled E//, independent of C"
+	  echo "Bootstrap passed: E// compiled E//, independent of C"
 ```
 
 Reference sizes on the current build:

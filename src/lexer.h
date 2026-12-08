@@ -19,6 +19,7 @@ typedef enum {
     TOK_IF,
     TOK_ELSE,
     TOK_WHILE,
+    TOK_SESSION,
     TOK_ARROW,
     TOK_LBRACE,
     TOK_RBRACE,
@@ -46,7 +47,8 @@ typedef enum {
     TOK_CARET,
     TOK_SHL,
     TOK_SHR,
-    TOK_AT
+    TOK_AT,
+    TOK_DOT
 } TokenKind;
 
 typedef struct {

@@ -113,6 +113,10 @@ static int emit_expr(Ctx *ctx, const Expr *expr, long long dst,
     case EXPR_BINARY: {
         long long left;
         long long right;
+        if (expr->str_concat) {
+            snprintf(err, err_size, "bytecode: session str concatenation not supported");
+            return 0;
+        }
         if (!is_add_or_sub(expr->op)) {
             snprintf(err, err_size, "bytecode: operator not supported");
             return 0;
@@ -127,6 +131,10 @@ static int emit_expr(Ctx *ctx, const Expr *expr, long long dst,
         tmp_free(ctx, left);
         break;
     }
+
+    case EXPR_FIELD:
+        snprintf(err, err_size, "bytecode: session fields not supported");
+        return 0;
 
     case EXPR_BITPACK: {
         const BitStruct *layout = expr->layout;
@@ -189,6 +197,11 @@ static int emit_stmt(Ctx *ctx, const Stmt *stmt, char *err, size_t err_size)
 
     switch (stmt->kind) {
     case STMT_LET:
+        if (stmt->type == TYPE_STR || stmt->type == TYPE_VEC) {
+            snprintf(err, err_size, "bytecode: session-backed %s not supported",
+                     stmt->type == TYPE_STR ? "str" : "vec<T>");
+            return 0;
+        }
         return emit_expr(ctx, &stmt->value, (long long)stmt->slot, err, err_size);
 
     case STMT_REG: {
@@ -203,6 +216,10 @@ static int emit_stmt(Ctx *ctx, const Stmt *stmt, char *err, size_t err_size)
     case STMT_ASSIGN: {
         long long slot = stmt->reg_name != NULL
             ? reg_slot(ctx, stmt->reg_name) : (long long)stmt->slot;
+        if (stmt->type == TYPE_STR || stmt->type == TYPE_VEC) {
+            snprintf(err, err_size, "bytecode: session-backed assignment not supported");
+            return 0;
+        }
         if (slot < 0) {
             snprintf(err, err_size, "too many bytecode registers");
             return 0;
@@ -268,7 +285,19 @@ static int emit_stmt(Ctx *ctx, const Stmt *stmt, char *err, size_t err_size)
         }
         return 1;
 
+    case STMT_HIGH:
+    case STMT_LOW:
+        for (i = 0; i < stmt->body_count; ++i) {
+            if (!emit_stmt(ctx, &stmt->body[i], err, err_size)) return 0;
+        }
+        return 1;
+
+    case STMT_VEC_PUSH:
+        snprintf(err, err_size, "bytecode: vec push not supported");
+        return 0;
+
     case STMT_ARENA:
+    case STMT_SESSION:
         bytecode_emit(bc, OP_ARENA_BEGIN, (long long)stmt->base_slot,
                       (long long)stmt->used_slot, stmt->capacity, 0);
         for (i = 0; i < stmt->body_count; ++i) {

@@ -1,4 +1,4 @@
-// Phase 3: single ownership with move.
+// Single ownership with move.
 fn main() -> u64 {
     arena 64 {
         let buf: ptr<u8> = alloc(8);

@@ -28,7 +28,7 @@ $(BUILD_DIR)/%.o: $(SRC_DIR)/%.c | $(BUILD_DIR)
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
-# Phase 6: self-hosting bootstrap.
+# Self-hosting bootstrap.
 bootstrap: $(TARGET)
 	@mkdir -p $(BUILD_DIR)
 	@./$(TARGET) src_ess/essc.ess -o $(BUILD_DIR)/essc_stage1
@@ -36,9 +36,9 @@ bootstrap: $(TARGET)
 	@./$(BUILD_DIR)/essc_stage2 examples/hello.ess -o $(BUILD_DIR)/hello_self
 	@output="$$($(BUILD_DIR)/hello_self)" && \
 	  test "$$output" = "Hello World!" && \
-	  echo "Phase 6 bootstrap passed: E// compiled E//, independent of C"
+	  echo "Bootstrap passed: E// compiled E//, independent of C"
 
-# Phase 7: advanced systems examples.
+# Advanced systems examples.
 advanced: $(TARGET)
 	@mkdir -p $(BUILD_DIR)
 	@./$(TARGET) examples/elf_reader.ess -o $(BUILD_DIR)/elf_reader
@@ -57,20 +57,20 @@ test-endian: advanced $(VM_TARGET)
 	  echo "$$out" | grep -q "big bitstruct ok: 7f 45 4c 46" && \
 	  echo "$$out" | grep -q "native u16: little" && \
 	  echo "$$out" | grep -q "endian test passed" && \
-	  echo "Phase 7 test passed: be/le types, @endian bitstructs, little default"
+	  echo "Advanced test passed: be/le types, @endian bitstructs, little default"
 	@./$(TARGET) --endian=big examples/endian_test.ess -o $(BUILD_DIR)/endian_test_be
 	@out="$$(./$(BUILD_DIR)/endian_test_be)" && \
 	  echo "$$out" | grep -q "be_u16 ok: 12 34" && \
 	  echo "$$out" | grep -q "le_u16 ok: 34 12" && \
 	  echo "$$out" | grep -q "native u16: big (12 34)" && \
 	  echo "$$out" | grep -q "endian test passed" && \
-	  echo "Phase 7 test passed: --endian=big changes default memory order"
+	  echo "Advanced test passed: --endian=big changes default memory order"
 	@bytes="$$(./$(TARGET) --vm examples/endian_vm_test.ess | od -An -tx1 | tr -d ' \n')" && \
 	  test "$$bytes" = "1122334444332211" && \
 	  ./$(TARGET) --emit-bytecode -o $(BUILD_DIR)/endian_vm.essb examples/endian_vm_test.ess && \
 	  bytes="$$(./$(VM_TARGET) $(BUILD_DIR)/endian_vm.essb | od -An -tx1 | tr -d ' \n')" && \
 	  test "$$bytes" = "1122334444332211" && \
-	  echo "Phase 7 test passed: VM and essvm honor be/le pointer byte order"
+	  echo "Advanced test passed: VM and essvm honor be/le pointer byte order"
 
 test-advanced: advanced test-endian
 	@./$(TARGET) examples/hello.ess -o $(BUILD_DIR)/hello
@@ -94,58 +94,68 @@ test-advanced: advanced test-endian
 	  test "$$(grep -c 'request: ping' $(BUILD_DIR)/net.out)" -eq 2 && \
 	  echo "Advanced test passed: TCP echo, 2 connections, per-connection arena"
 
-# Phase 1: hello world.
+# Core language + bootstrap checks.
 test: $(TARGET) $(VM_TARGET) bootstrap
 	@mkdir -p $(BUILD_DIR)
 	@./$(TARGET) examples/hello.ess -o $(BUILD_DIR)/hello && \
 	  output="$$($(BUILD_DIR)/hello)" && \
 	  test "$$output" = "Hello World!" && \
-	  echo "Phase 1 test passed: 'Hello World!', exit 0"
+	  echo "Hello test passed: 'Hello World!', exit 0"
 	@./$(TARGET) examples/arena_test.ess -o $(BUILD_DIR)/arena_test && \
 	  expected="$$(printf 'arena\nOK\narena\nHi\narena ok')" && \
 	  actual="$$($(BUILD_DIR)/arena_test)" && \
 	  test "$$actual" = "$$expected" && \
-	  echo "Phase 2 test passed: lexical scopes + arenas, exit 0"
+	  echo "Lexical scope test passed: lexical scopes + arenas, exit 0"
 	@./$(TARGET) examples/ownership_test.ess -o $(BUILD_DIR)/ownership_test && \
 	  expected="$$(printf 'OK\nok')" && \
 	  actual="$$($(BUILD_DIR)/ownership_test)" && \
 	  test "$$actual" = "$$expected" && \
-	  echo "Phase 3 test passed: move accepted, exit 0"
+	  echo "Move test passed: move accepted, exit 0"
 	@if ./$(TARGET) tests/use_after_move.ess -o $(BUILD_DIR)/bad1 2>$(BUILD_DIR)/err1.txt; then \
 	  echo "use-after-move was not rejected"; exit 1; \
 	fi && grep -q "use of moved 'buf'" $(BUILD_DIR)/err1.txt && \
-	  echo "Phase 3 check: use-after-move rejected"
+	  echo "Ownership check: use-after-move rejected"
 	@if ./$(TARGET) tests/double_move.ess -o $(BUILD_DIR)/bad2 2>$(BUILD_DIR)/err2.txt; then \
 	  echo "double move was not rejected"; exit 1; \
 	fi && grep -q "use of moved 'buf'" $(BUILD_DIR)/err2.txt && \
-	  echo "Phase 3 check: double move rejected"
+	  echo "Ownership check: double move rejected"
 	@if ./$(TARGET) tests/expired_arena.ess -o $(BUILD_DIR)/bad3 2>$(BUILD_DIR)/err3.txt; then \
 	  echo "out-of-scope arena pointer was not rejected"; exit 1; \
 	fi && grep -q "arena pointer 'p' out of scope" $(BUILD_DIR)/err3.txt && \
-	  echo "Phase 3 check: out-of-scope arena pointer rejected"
+	  echo "Ownership check: out-of-scope arena pointer rejected"
 	@if ./$(TARGET) examples/fail_move.ess -o $(BUILD_DIR)/fail_move 2>$(BUILD_DIR)/err_move.txt; then \
 	  echo "examples/fail_move.ess was not rejected"; exit 1; \
 	fi && test "$$(wc -l < $(BUILD_DIR)/err_move.txt)" -eq 1 && \
 	  grep -q "use of moved 'buf'" $(BUILD_DIR)/err_move.txt && \
-	  echo "Phase 3 example rejected: fail_move.ess (one line)"
+	  echo "Ownership example rejected: fail_move.ess (one line)"
 	@if ./$(TARGET) examples/fail_scope.ess -o $(BUILD_DIR)/fail_scope 2>$(BUILD_DIR)/err_scope.txt; then \
 	  echo "examples/fail_scope.ess was not rejected"; exit 1; \
 	fi && test "$$(wc -l < $(BUILD_DIR)/err_scope.txt)" -eq 1 && \
 	  grep -q "arena pointer 'p' out of scope" $(BUILD_DIR)/err_scope.txt && \
-	  echo "Phase 3 example rejected: fail_scope.ess (one line)"
+	  echo "Ownership example rejected: fail_scope.ess (one line)"
 	@./$(TARGET) examples/hw_test.ess -o $(BUILD_DIR)/hw_test && \
 	  $(BUILD_DIR)/hw_test > $(BUILD_DIR)/hw.out && \
 	  printf '\012\003ok\n' > $(BUILD_DIR)/hw.expected && \
 	  cmp -s $(BUILD_DIR)/hw.out $(BUILD_DIR)/hw.expected && \
-	  echo "Phase 4 test passed: registers, bitstructs, raw opcodes, inline asm, exit 0"
+	  echo "Hardware test passed: registers, bitstructs, raw opcodes, inline asm, exit 0"
+	@./$(TARGET) examples/hybrid_test.ess -o $(BUILD_DIR)/hybrid_test && \
+	  expected="$$(printf 'Hello, E//!\nstring ok\nvector ok\nlow ok')" && \
+	  actual="$$($(BUILD_DIR)/hybrid_test)" && \
+	  test "$$actual" = "$$expected" && \
+	  echo "Hybrid test passed: @low + @high, session str/vec, scope cleanup"
+	@if ./$(TARGET) examples/fail_low_high.ess -o $(BUILD_DIR)/fail_low_high 2>$(BUILD_DIR)/fail_low_high.err; then \
+	  echo "examples/fail_low_high.ess was not rejected"; exit 1; \
+	fi && test "$$(wc -l < $(BUILD_DIR)/fail_low_high.err)" -eq 1 && \
+	  grep -q "high-level construct 'str' forbidden in @low mode" $(BUILD_DIR)/fail_low_high.err && \
+	  echo "Hybrid check: str inside @low rejected (one line)"
 	@./$(TARGET) examples/vm_test.ess --vm > $(BUILD_DIR)/vm.out && \
 	  printf 'VM OK\n*VM OK\n' > $(BUILD_DIR)/vm.expected && \
 	  cmp -s $(BUILD_DIR)/vm.out $(BUILD_DIR)/vm.expected && \
-	  echo "Phase 5 test passed: essc --vm ran bytecode, exit 0"
+	  echo "Bytecode test passed: essc --vm ran bytecode, exit 0"
 	@./$(TARGET) examples/vm_test.ess --emit-bytecode -o $(BUILD_DIR)/vm_test.essb && \
 	  ./$(VM_TARGET) $(BUILD_DIR)/vm_test.essb > $(BUILD_DIR)/vm2.out && \
 	  cmp -s $(BUILD_DIR)/vm2.out $(BUILD_DIR)/vm.expected && \
-	  echo "Phase 5 test passed: essvm ran saved bytecode, exit 0"
+	  echo "Bytecode test passed: essvm ran saved bytecode, exit 0"
 
 clean:
 	rm -rf $(BUILD_DIR) $(TARGET) $(VM_TARGET)

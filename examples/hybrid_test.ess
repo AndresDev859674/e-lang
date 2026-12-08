@@ -1,0 +1,48 @@
+// Explicitly hybrid @low hardware-style operations beside @high session data.
+fn main() -> u64 {
+    session 8192 {
+        @high {
+            let greeting: str = "Hello, ";
+            let name: str = "E//";
+            let msg: str = greeting + name + "!\n";
+            sys_write(1, msg.ptr, msg.len);
+
+            if (msg.len == 12) {
+                sys_write(1, "string ok\n", 10);
+            }
+
+            let nums: vec<u32> = vec_new();
+            nums.push(4);
+            nums.push(8);
+            nums.push(15);
+            nums.push(16);
+            nums.push(23);
+            nums.push(42);
+            nums[0] = nums[0] + 1;
+
+            let total: u64 = nums[1] + nums[4];
+            if ((nums[0] == 5) & (nums[1] == 8) & (nums[4] == 23) &
+                (nums[5] == 42) & (nums.len == 6) & (total == 31)) {
+                sys_write(1, "vector ok\n", 10);
+            }
+        }
+
+        @low {
+            reg rbx counter: u64 = 40;
+            counter = counter + 2;
+
+            // Hardware address binding; no dereference or port I/O is performed.
+            let vga: ptr<u16> = 0xB800;
+            let status: u8 = 0xA5;
+
+            opbin nop;
+            raw { 0x90 }
+            asm { "nop" }
+
+            if ((counter == 42) & (status == 0xA5)) {
+                sys_write(1, "low ok\n", 7);
+            }
+        }
+    }
+    ret 0;
+}

@@ -1,0 +1,5 @@
+// Negative test: high-level dynamic strings are rejected in @low mode.
+@low fn main() -> u64 {
+    let message: str = "high-level strings require @high";
+    ret 0;
+}

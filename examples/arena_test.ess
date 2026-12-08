@@ -1,4 +1,4 @@
-// Phase 2: lexical scopes, arenas, and automatic scope-exit cleanup.
+// Lexical scopes, arenas, and automatic scope-exit cleanup.
 fn main() -> u64 {
     let banner: ptr<u8> = "arena ok\n";
 

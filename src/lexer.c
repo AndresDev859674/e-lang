@@ -244,6 +244,8 @@ int lexer_tokenize(const char *source, TokenList *out, char *err, size_t err_siz
                 token.kind = TOK_ELSE;
             } else if (strcmp(text, "while") == 0) {
                 token.kind = TOK_WHILE;
+            } else if (strcmp(text, "session") == 0) {
+                token.kind = TOK_SESSION;
             } else {
                 token.kind = TOK_IDENT;
             }
@@ -297,6 +299,7 @@ int lexer_tokenize(const char *source, TokenList *out, char *err, size_t err_siz
         case '|': token.kind = TOK_PIPE; break;
         case '^': token.kind = TOK_CARET; break;
         case '@': token.kind = TOK_AT; break;
+        case '.': token.kind = TOK_DOT; break;
         default:
             lex_error(err, err_size, token_line, "unexpected character '%c'", c);
             lexer_free(out);
@@ -346,6 +349,7 @@ const char *token_kind_name(TokenKind kind)
     case TOK_IF: return "'if'";
     case TOK_ELSE: return "'else'";
     case TOK_WHILE: return "'while'";
+    case TOK_SESSION: return "'session'";
     case TOK_ARROW: return "'->'";
     case TOK_LBRACE: return "'{'";
     case TOK_RBRACE: return "'}'";
@@ -374,6 +378,7 @@ const char *token_kind_name(TokenKind kind)
     case TOK_SHL: return "'<<'";
     case TOK_SHR: return "'>>'";
     case TOK_AT: return "'@'";
+    case TOK_DOT: return "'.'";
     default: return "token";
     }
 }

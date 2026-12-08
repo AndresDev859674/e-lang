@@ -358,7 +358,7 @@ There is no warning system. Unused variables, implicit widening, impossible cond
 
 ```console
 $ make              # builds ./essc and ./essvm
-$ make test         # Phase 1–5 checks plus the bootstrap
+$ make test         # core language checks plus the bootstrap
 $ make bootstrap    # E// compiles E// to stage1, then stage2
 $ make test-advanced
 $ make test-endian

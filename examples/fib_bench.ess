@@ -1,4 +1,4 @@
-// Phase 7: iterative Fibonacci benchmark.
+// Iterative Fibonacci benchmark.
 // The hot loop runs with explicit register bindings (rbx/r12-r14), the result
 // is handed to rax, and rdtsc() measures elapsed CPU cycles.
 
