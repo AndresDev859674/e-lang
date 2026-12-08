@@ -128,7 +128,7 @@ let r: ptr<be_u32> = 0x4000;
 - The pointer's byte order comes from `T` (`be_u16`, `le_u32`, or default).
 - `ptr<bin<8>>` and `ptr<u4>` are rejected: the target must be exactly 8/16/32/64 bits.
 
-**Indexing is byte-addressed.** For `let p: ptr<u32> = base;`, `p[i]` loads/stores at `base + i`, not `base + i * 4`. The element size selects the load/store width (4 bytes), not the address stride. This is a deliberate low-level choice and a common source of surprise; see [§11](#11-current-limitations).
+**Native indexing is byte-addressed.** For `let p: ptr<u32> = base;`, the x86-64 backend loads/stores at `base + i`, not `base + i * 4`. The element size selects the load/store width (4 bytes), not the address stride. This is a deliberate low-level choice and a common source of surprise; see [§11](#11-current-limitations). The bytecode VM currently differs: it scales the index by the element size, so `p[1]` is `base + 4` there. Keep typed indexing simple or use byte pointers if a program must behave identically on both backends.
 
 ```ess
 arena 64 {
@@ -233,7 +233,7 @@ The target must already be declared. Register-bound targets are written directly
 name[index] = expression;
 ```
 
-`name` must be a declared pointer or integer variable. The address is `name + index` (byte offset). The store width is the pointer's element size (1, 2, 4, or 8 bytes), or 1 byte for a non-pointer base. Byte order follows the pointer type. If the value is a **directly stored** `bitpack(...)` whose bitstruct has an explicit `@endian`, that annotation overrides the pointer's order for that store. Storing the packed value through an intermediate `let` discards the annotation, because the intermediate variable is an ordinary `u64`.
+`name` must be a declared pointer or integer variable. In the native backend the address is `name + index` (byte offset); in the bytecode VM it is `name + index * element_size` (element-scaled). See [§4](#4-types) for the full distinction. The store width is the pointer's element size (1, 2, 4, or 8 bytes), or 1 byte for a non-pointer base. Byte order follows the pointer type. If the value is a **directly stored** `bitpack(...)` whose bitstruct has an explicit `@endian`, that annotation overrides the pointer's order for that store. Storing the packed value through an intermediate `let` discards the annotation, because the intermediate variable is an ordinary `u64`.
 
 ### Blocks
 
@@ -476,7 +476,7 @@ These are real behaviours of the current compiler, not bugs in the documentation
 
 1. **No user function parameters, calls, or recursion.** Only `main` runs. Additional functions are emitted but unreachable.
 2. **No general structs or arrays.** `bitstruct` packs bits into one integer; it is not a memory layout with fields.
-3. **Pointer indexing is a byte offset.** Element size controls access width, not stride.
+3. **Native pointer indexing is a byte offset; VM indexing is element-scaled.** In native code, `ptr<u32> p; p[1]` is `base + 1`. The bytecode VM computes `base + 1 * 4`. Element size controls access width in both; only the native backend uses a byte stride.
 4. **No unary operators** `-`, `!`, or `~`. Use `0 - x` for negation and comparisons for logical negation.
 5. **No `&&` or `||`.** Use nested `if` or bitwise operators with 0/1 values.
 6. **Signed comparisons, unsigned division.** Comparisons use `setl`/`setg`; division/modulo use `div` (unsigned).

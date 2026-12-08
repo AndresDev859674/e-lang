@@ -7,11 +7,14 @@
 **A small, brutally direct systems programming language that compiles to x86-64 assembly — no runtime, no libc, no build system, no ceremony.**
 
 <p align="center">
-  <img alt="Release" src="https://img.shields.io/badge/release-0.1.0-blue">
-  <a href="LICENSE"><img alt="License: GPL v3" src="https://img.shields.io/badge/license-GPL%20v3-black"></a>
+  <img src="https://shields.io/badge/release-0.1.0-46B884?style=flat&labelColor=111111"></a>
+  <a href="LICENSE"><img alt="License: GPL v3" src="https://shields.io/badge/license-GPL%20v3-46B884?style=flat&labelColor=111111"></a>
 </p>
 
 </div>
+
+> [!WARNING]
+> This programming language is still VERY EARLY and not as advanced as C, so don't expect it to take us that long to reach version 1.0.
 
 E// is built around a single idea: a systems programmer should be able to see, and control, exactly what the machine does. Source compiles to NASM, NASM assembles to ELF64, and the resulting binary talks to the kernel through raw syscalls. There is no garbage collector, no hidden allocator, and no C runtime in the output.
 
@@ -112,7 +115,7 @@ Everything below is exercised by `make test` and `make test-advanced` in this re
 | **Control flow** | `if`/`else`, `while`, comparisons, arithmetic (`+ - * / %`), shifts and bitwise operators (`<< >> & | ^`). |
 | **Syscalls** | `sys_write`, `sys_open`, `sys_read`, `sys_close`, `sys_run`, `argc`, `argv`, `rdtsc`, and TCP: `sys_socket`, `sys_bind`, `sys_listen`, `sys_accept`, `sys_setsockopt`. |
 | **E//VM** | Portable stack-machine bytecode (`.essb`) executed by `essvm`; arenas, indexed memory, strings, `sys_write`, `+`/`-`, and bit packing. |
-| **Self-hosting bootstrap** | `make bootstrap`: E// compiles E//, then the resulting compiler rebuilds itself and compiles `hello.ess`. |
+| **Self-hosting bootstrap** | `make bootstrap`: the C compiler builds an E//-written stage 1, which emits an independent stage 2 compiler that compiles `hello.ess`. Stage 2 is a string-literal subset compiler, not a full self-host; see [`docs/10-SELF-HOSTING.md`](docs/10-SELF-HOSTING.md). |
 
 ### Verified examples
 
@@ -279,7 +282,7 @@ Honesty is part of the design. The current implementation is intentionally small
 - No general structs or arrays. `bitstruct` only packs fields into a single integer.
 - No unary minus, `!`, or `~`. Use `0 - x` for negation.
 - No casts, character literals, floating point, or string interpolation.
-- Pointer indexing is a **byte offset**, not an element offset: for `ptr<u32> p`, `p[1]` addresses `base + 1`, and the load/store width is four bytes.
+- Native pointer indexing is a **byte offset**, not an element offset: for `ptr<u32> p`, the x86-64 backend's `p[1]` addresses `base + 1` with a four-byte access width. The bytecode VM instead scales the index by the element size, so the same expression addresses `base + 4` there.
 - Comparisons are signed (`setl`/`setg`), while division is unsigned (`div`).
 - Scalar `be_*`/`le_*` slot swaps are native-only; the VM applies byte order for typed pointer loads/stores.
 - The bytecode backend supports straight-line code only: no `if`/`while`, no `* / %` or shifts, and no file or socket builtins.
@@ -298,3 +301,5 @@ This program is distributed in the hope that it will be useful, but **WITHOUT AN
 ```
 SPDX-License-Identifier: GPL-3.0-only
 ```
+
+> I know this is vibe-coded, so feel free to attack me and all, but the truth is I'm putting in the work too, and I know that using a programming language is incredibly complicated, but honestly, this programming language was my idea to sell my struggles with C++ and other languages, and also because Rust is still cumbersome and its compiler is even worse, so I prefer to create my own language, even if it's very early. I've also decided that my programming language should be serious and not so vibe-coded, but it will still be vibe-coded, but I also want to move away from AI-slop. I don't like slop either, so at least I'll make an effort :)
