@@ -178,3 +178,7 @@ Those are reasonable features for other languages. Adding them here would violat
 ## 8. The contract
 
 In one paragraph: E// is a universal, general-purpose language built as a direct answer to C++ and Rust-era bloat. It gives everyday programs explicit memory regions, explicit ownership transfer, explicit byte order, explicit instruction bytes, and a toolchain small enough to audit. It compiles in milliseconds, frees memory deterministically without GC or a borrow checker, and never hides a barrier between `@high` ergonomics and `@low` hardware control. In exchange, it expects you to know what a pointer is, to keep track of your arenas, and to read the assembly when it matters. That is the trade. The rest of this documentation is the detail behind it.
+
+## 9. DO NOT BECOME INDEPENDENT!
+
+E// will never become fully independent from C. With the core codebase written in strict C99 (`src/`), it makes no sense to convert the entire language base and compiler into native E//. Therefore, the C99 foundation will remain intact permanently—unlike languages such as Zig where almost everything is written in the language itself, making it harder to inspect and understand how the compiler handles software and syntax under the hood.
