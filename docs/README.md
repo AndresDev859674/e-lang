@@ -8,38 +8,38 @@ If you are new to E//, read the chapters in order. If you are looking for someth
 
 ### “I want to write a program”
 
-1. [`01-PHILOSOPHY.md`](01-PHILOSOPHY.md) — why E// is so small and direct.
-2. [`02-GETTING-STARTED.md`](02-GETTING-STARTED.md) — build and run your first program.
-3. [`03-SYNTAX-AND-TYPES.md`](03-SYNTAX-AND-TYPES.md) — the complete language surface.
-4. [`04-MEMORY-AND-ARENAS.md`](04-MEMORY-AND-ARENAS.md) — allocate and release memory.
-5. [`05-OWNERSHIP-SYSTEM.md`](05-OWNERSHIP-SYSTEM.md) — moves and compile-time safety.
-6. [`06-HARDWARE-AND-BINARY.md`](06-HARDWARE-AND-BINARY.md) — registers, raw opcodes, inline assembly, bitstructs.
-7. [`07-ENDIANNESS.md`](07-ENDIANNESS.md) — byte order on the wire and in memory.
-8. [`08-SYSCALLS-AND-ABI.md`](08-SYSCALLS-AND-ABI.md) — files, processes, and TCP.
+1. [`01-PHILOSOPHY.rst`](01-PHILOSOPHY.rst) — why E// is so small and direct.
+2. [`02-GETTING-STARTED.rst`](02-GETTING-STARTED.rst) — build and run your first program.
+3. [`03-SYNTAX-AND-TYPES.rst`](03-SYNTAX-AND-TYPES.rst) — the complete language surface.
+4. [`04-MEMORY-AND-ARENAS.rst`](04-MEMORY-AND-ARENAS.rst) — allocate and release memory.
+5. [`05-OWNERSHIP-SYSTEM.rst`](05-OWNERSHIP-SYSTEM.rst) — moves and compile-time safety.
+6. [`06-HARDWARE-AND-BINARY.rst`](06-HARDWARE-AND-BINARY.rst) — registers, raw opcodes, inline assembly, bitstructs.
+7. [`07-ENDIANNESS.rst`](07-ENDIANNESS.rst) — byte order on the wire and in memory.
+8. [`08-SYSCALLS-AND-ABI.rst`](08-SYSCALLS-AND-ABI.rst) — files, processes, and TCP.
 
 ### “I want to understand or extend the compiler”
 
-1. [`09-COMPILER-INTERNALS.md`](09-COMPILER-INTERNALS.md) — lexer → parser → analyzer → codegen.
-2. [`10-SELF-HOSTING.md`](10-SELF-HOSTING.md) — the E//-written bootstrap compiler.
-3. [`11-EVM-BYTECODE.md`](11-EVM-BYTECODE.md) — the portable bytecode format and VM.
-4. [`12-PORTING-GUIDE.md`](12-PORTING-GUIDE.md) — adding a backend, OS, or object format.
+1. [`09-COMPILER-INTERNALS.rst`](09-COMPILER-INTERNALS.rst) — lexer → parser → analyzer → codegen.
+2. [`10-SELF-HOSTING.rst`](10-SELF-HOSTING.rst) — the E//-written bootstrap compiler.
+3. [`11-EVM-BYTECODE.rst`](11-EVM-BYTECODE.rst) — the portable bytecode format and VM.
+4. [`12-PORTING-GUIDE.rst`](12-PORTING-GUIDE.rst) — adding a backend, OS, or object format.
 
 ## Chapter map
 
 | Chapter | Level | Key topics |
 | --- | --- | --- |
-| [`01-PHILOSOPHY.md`](01-PHILOSOPHY.md) | Concept | General-purpose hybrid design, zero bloat, bare-metal control, anti-Cargo pragmatism. |
-| [`02-GETTING-STARTED.md`](02-GETTING-STARTED.md) | Beginner | Dependencies, `make`, CLI, first program, test targets. |
-| [`03-SYNTAX-AND-TYPES.md`](03-SYNTAX-AND-TYPES.md) | Reference | Grammar, precedence, types, statements, expressions, builtins, limitations. |
-| [`04-MEMORY-AND-ARENAS.md`](04-MEMORY-AND-ARENAS.md) | Core | `arena`, `alloc`, mmap/munmap, nesting, overflow, generated assembly. |
-| [`05-OWNERSHIP-SYSTEM.md`](05-OWNERSHIP-SYSTEM.md) | Core | `move`, diagnostics, arena lifetimes, what is and is not checked. |
-| [`06-HARDWARE-AND-BINARY.md`](06-HARDWARE-AND-BINARY.md) | Advanced | `raw`, `opbin`, `asm`, `reg`, bitstructs, exact byte output. |
-| [`07-ENDIANNESS.md`](07-ENDIANNESS.md) | Advanced | `be_*`/`le_*`, `@endian`, `--endian`, `rol`/`bswap`, VM behavior. |
-| [`08-SYSCALLS-AND-ABI.md`](08-SYSCALLS-AND-ABI.md) | Advanced | `_start`, syscall numbers, helpers, `sys_run`, sockets. |
-| [`09-COMPILER-INTERNALS.md`](09-COMPILER-INTERNALS.md) | Internals | Modules, AST, slot assignment, stack frames, codegen patterns. |
-| [`10-SELF-HOSTING.md`](10-SELF-HOSTING.md) | Internals | Stage 1/2 bootstrap, embedded NASM, what “self-hosted” covers. |
-| [`11-EVM-BYTECODE.md`](11-EVM-BYTECODE.md) | Internals | `.essb` layout, opcodes, VM loop, supported subset. |
-| [`12-PORTING-GUIDE.md`](12-PORTING-GUIDE.md) | Contributor | Platform layer, architecture backends, object formats, checklists. |
+| [`01-PHILOSOPHY.rst`](01-PHILOSOPHY.rst) | Concept | General-purpose hybrid design, zero bloat, bare-metal control, anti-Cargo pragmatism. |
+| [`02-GETTING-STARTED.rst`](02-GETTING-STARTED.rst) | Beginner | Dependencies, `make`, CLI, first program, test targets. |
+| [`03-SYNTAX-AND-TYPES.rst`](03-SYNTAX-AND-TYPES.rst) | Reference | Grammar, precedence, types, statements, expressions, builtins, limitations. |
+| [`04-MEMORY-AND-ARENAS.rst`](04-MEMORY-AND-ARENAS.rst) | Core | `arena`, `alloc`, mmap/munmap, nesting, overflow, generated assembly. |
+| [`05-OWNERSHIP-SYSTEM.rst`](05-OWNERSHIP-SYSTEM.rst) | Core | `move`, diagnostics, arena lifetimes, what is and is not checked. |
+| [`06-HARDWARE-AND-BINARY.rst`](06-HARDWARE-AND-BINARY.rst) | Advanced | `raw`, `opbin`, `asm`, `reg`, bitstructs, exact byte output. |
+| [`07-ENDIANNESS.rst`](07-ENDIANNESS.rst) | Advanced | `be_*`/`le_*`, `@endian`, `--endian`, `rol`/`bswap`, VM behavior. |
+| [`08-SYSCALLS-AND-ABI.rst`](08-SYSCALLS-AND-ABI.rst) | Advanced | `_start`, syscall numbers, helpers, `sys_run`, sockets. |
+| [`09-COMPILER-INTERNALS.rst`](09-COMPILER-INTERNALS.rst) | Internals | Modules, AST, slot assignment, stack frames, codegen patterns. |
+| [`10-SELF-HOSTING.rst`](10-SELF-HOSTING.rst) | Internals | Stage 1/2 bootstrap, embedded NASM, what “self-hosted” covers. |
+| [`11-EVM-BYTECODE.rst`](11-EVM-BYTECODE.rst) | Internals | `.essb` layout, opcodes, VM loop, supported subset. |
+| [`12-PORTING-GUIDE.rst`](12-PORTING-GUIDE.rst) | Contributor | Platform layer, architecture backends, object formats, checklists. |
 
 ## Conventions
 
