@@ -1,18 +1,20 @@
 # 12 — Porting Guide
 
-E// keeps OS and object-format details behind `src/platform.h`, and keeps the front end independent of the target. The native code generator is still x86-64-specific, so adding a new architecture means adding a backend, not just a platform file. This chapter describes the current boundaries and a concrete checklist.
+E// keeps OS and object-format details behind `src/platform.h`, and keeps the front end independent of the target. A target is selected at runtime with `--target=<name>`; `src/target.c` holds the target table and dispatches to one of several code generators, while `src/platform.c` dispatches the platform hooks. This chapter describes those boundaries and the checklist for adding another architecture.
 
 ## 1. Current targets
 
 | Target | Status | Object format | Toolchain |
 | --- | --- | --- | --- |
-| x86-64 Linux | implemented | ELF64 static executable | `nasm -f elf64` + `ld` |
+| x86-64 Linux (`x86_64-linux`, default) | implemented | ELF64 static executable | `nasm -f elf64` + `ld` |
+| x86-64 freestanding (`x86_64-freestanding`) | implemented | ELF64, halt loop, static `.bss` arena | `nasm -f elf64` + `ld` |
+| x86-32 (`x86_32`) | implemented | ELF32 static executable | `nasm -f elf32` + `ld -m elf_i386` |
+| x86-16 real mode (`x86_16`) | implemented | flat `.COM` (`org 0x100`) or 512-byte boot sector (`--boot`, `org 0x7C00`) | `nasm -f bin` |
+| ARMv7 (`arm32`) | implemented | ELF32 at `0x10000` | `arm-none-eabi-as` + `arm-none-eabi-ld` |
+| RISC-V 64 (`riscv64`) | implemented | ELF64 at `0x80000000` | `riscv64-elf-as` + `riscv64-elf-ld` (falls back from `riscv64-linux-gnu-*`) |
 | E// bytecode | implemented (subset) | raw `.essb` | built into `essc` / `essvm` |
-| x86-16 real mode / `.COM` / boot sector | not implemented | flat binary or `.COM` | planned |
-| x86-32 | not implemented | ELF32 | planned |
-| arm32 | not implemented | ELF32 / raw | planned |
-| riscv64 | not implemented | ELF64 / raw | planned |
-| freestanding (no OS) | not implemented | linker-defined | planned |
+
+The non-x86-64 backends implement the core language: integers, pointers, arithmetic and comparisons, `if`/`while`, arenas with `alloc`, indexed byte/word/dword access, `raw`, `asm`, and target-appropriate output via `sys_write`. Session-backed `str`/`vec<T>` and the socket/process helpers remain available only on the x86-64 backends; other targets reject those constructs with a one-line diagnostic. The x86-16 backend additionally truncates values to 16 bits and rejects 32/64-bit memory accesses.
 
 The compiler itself is hosted C99 and can run on any POSIX-like host with a C compiler. The *generated* programs are what the target table describes.
 
@@ -45,7 +47,7 @@ Responsibilities:
 
 The x86-64 backend calls every emitter unconditionally at the end of code generation. A new platform must therefore define **all** helper labels, even if some are stubs that trap or return an error. Otherwise the assembler fails on an undefined symbol.
 
-The front end (lexer, parser, analyzer, AST, bytecode) contains no syscall numbers and no assembly syntax. `main.c` selects the native backend directly today, so there is no `--target` flag yet; adding one is part of the port.
+The front end (lexer, parser, analyzer, AST, bytecode) contains no syscall numbers and no assembly syntax. `main.c` parses `--target=<name>` and consults `src/target.c`; the resulting `EssTarget` supplies the code generator, register table, pointer width, and target byte order. `platform_set_target()` selects the matching `EssPlatformOps` table in `src/platform.c`, so every backend calls the same `platform_emit_*` hooks without knowing which layer is active.
 
 ## 3. What is target-independent
 
@@ -56,7 +58,7 @@ The front end (lexer, parser, analyzer, AST, bytecode) contains no syscall numbe
 - Slot numbering assigned by the analyzer.
 - The bytecode instruction set and `.essb` reader/writer (modulo host endianness).
 
-The analyzer assigns slots but does not know their physical size. It computes stack reservations in multiples of 16 bytes, which is an x86-64 convention; a new backend may ignore those numbers and define its own frame layout.
+The analyzer assigns slots but does not know their physical size. It computes stack reservations in multiples of 16 bytes, which is an x86-64 convention; a new backend may ignore those numbers and define its own frame layout. It is target-aware for physical registers: `analyzer_set_target()` installs the selected architecture's register table, and an unavailable `reg` name is rejected with `register '<name>' is not available on target '<target>'`.
 
 ## 4. What is x86-64-specific
 
@@ -66,7 +68,7 @@ The current native implementation bakes in:
 - **A stack frame.** `push rbp; mov rbp, rsp; sub rsp, N`, with 16-byte alignment.
 - **Fixed scratch registers.** `rax` accumulator, `r11` right operand, `rdx` index, `rcx` shifts, `r10` store address.
 - **x86 instruction selection.** `bswap`, `rol`, `setl`, `div`, `imul`, `shr`.
-- **Physical register names.** The analyzer's `is_register()` accepts `rax`…`r15`, and `reg` declarations use those names literally.
+- **Physical register names in the x86-64 backend.** The analyzer's default table accepts `rax`…`r15`; `--target` replaces it with the selected architecture's table.
 - **x86 opcode names.** `opbin nop/int3/hlt/...` maps to x86 bytes; `raw` emits bytes verbatim.
 - **NASM syntax.** The output is NASM, not GAS or a custom assembler format.
 - **ELF64.** `nasm -f elf64` and `ld` with `_start`.
@@ -79,7 +81,7 @@ The current native implementation bakes in:
   }
   ```
 
-A port must address each of these explicitly.
+These assumptions are contained in `codegen_x86_64.c`; other backends define their own instruction selection and byte-order rules. A port must address each of them explicitly in its own backend.
 
 ## 5. Adding a native backend
 
@@ -116,12 +118,7 @@ It should:
 
 Reuse the analyzer. Do not duplicate name resolution or ownership checks.
 
-If the target has no physical registers matching the x86 names, either:
-
-- reject `reg` declarations in the backend with a clear error, or
-- make `is_register()` target-aware and define a per-target register table.
-
-The current analyzer accepts x86 names unconditionally, so a non-x86 backend must validate or translate them itself.
+For a target without x86 register names, add its table to `src/target.c` and install it from `main.c`; `analyzer_set_target()` then validates `reg` declarations from that table. The backend maps the accepted names to operand sizes in its own `reg_of_size` helper (ARM registers are always 32-bit, RISC-V registers 64-bit, x86-16 registers 16-bit).
 
 ### Step 3 — Add a platform layer
 
@@ -185,16 +182,11 @@ codegen_x86_64(asm_file, program, err, sizeof(err));
 linked = platform_assemble_and_link(asm_path, obj_path, output);
 ```
 
-Add a target selector, for example `--target=x86_64-linux`, `--target=x86_16`, `--target=riscv64`, and dispatch to the right codegen and platform. Keep `--emit-asm`, `--emit-bytecode`, and `--vm` behavior intact.
+`--target=<name>` (or `--target <name>`) is implemented, with `x86_64-linux` as the default. It selects a code generator from `src/target.c`, installs the target register table in the analyzer, and selects a platform layer in `src/platform.c`. `--org=<addr>` and `--boot` configure the x86-16 flat-binary layout. `--emit-asm`, `--emit-bytecode`, and `--vm` remain target-independent.
 
 ### Step 5 — Extend the build
 
-The Makefile currently compiles every `src/*.c` into `essc` except `essvm.c`. A multi-target compiler needs either:
-
-- compile-time selection (`-DESSTARGET_X86_64`) with conditional sources, or
-- runtime dispatch with all backends linked in.
-
-The latter is simpler for development and larger in binary size. Keep the VM target separate; `essvm` must remain independent of the front end.
+The Makefile compiles every `src/*.c` into `essc` except `essvm.c`, so new backends and platform layers join the build automatically; the VM target keeps its explicit object list and remains independent of the front end. Runtime dispatch was chosen over compile-time selection: binary size grows, but one `essc` executable serves every target.
 
 ### Step 6 — Define the object/link step
 
@@ -254,18 +246,18 @@ The compiler is hosted C99. To build it on a new host:
 
 Bare-metal targets need more than a different assembler:
 
-- [ ] Define the entry point and load address.
-- [ ] Decide how `argc`/`argv` work. If there is no process argv, make `argc()` return 0 and `argv(n)` return 0, or reject those builtins.
-- [ ] Replace `ess_exit` with a halt loop, reset, or firmware call.
-- [ ] Replace `ess_sys_write` with UART, framebuffer, or BIOS output.
-- [ ] Stub or implement `sys_open`, `sys_read`, `sys_close`, `sys_run`, and the socket helpers.
-- [ ] Replace `mmap`/`munmap` arenas with a static region or a firmware allocator.
-- [ ] Define alignment and stack setup in the entry code.
-- [ ] Decide whether `raw`, `opbin`, and `asm` are meaningful; they are target-specific by definition.
-- [ ] Add a linker script or flat-binary padding rule.
-- [ ] Test on an emulator (QEMU, Bochs, etc.) before hardware.
+- [x] Define the entry point and load address (`_start` at the ELF link address or the flat-binary `org`).
+- [x] Decide how `argc`/`argv` work: zeroed data symbols on freestanding targets; raw `argc`/`argv` from the process stack on Linux targets.
+- [x] Replace `ess_exit` with a halt loop, DOS termination, or a syscall.
+- [x] Replace `ess_sys_write` with UART, framebuffer, or BIOS output.
+- [x] Stub or implement `sys_open`, `sys_read`, `sys_close`, `sys_run`, and the socket helpers.
+- [x] Replace `mmap`/`munmap` arenas with a static region or a firmware allocator.
+- [x] Define alignment and stack setup in the entry code (x86-16/ARM32/RISC-V initialize `sp` explicitly).
+- [x] Decide whether `raw`, `opbin`, and `asm` are meaningful; they are emitted verbatim in the target's syntax.
+- [x] Add a linker script or flat-binary padding rule (`-Ttext=...`, `times 510-($-$$) db 0`).
+- [x] Test on an emulator (QEMU is used by `make test-cross` for ARM32, RISC-V, and x86-16).
 
-The current `platform.h` comment says the parser, AST, analyzer, and x86-64 code generator never emit system calls or choose an object format; keep that property in new backends. Syscall numbers and object formats belong in the platform layer.
+The `platform.h` contract says the parser, AST, analyzer, and code generators never emit system calls or choose an object format; keep that property in new backends. Syscall numbers and object formats belong in the platform layer.
 
 ## 9. Endianness when porting
 
@@ -276,22 +268,22 @@ The model is:
 - The **backend** decides whether a swap is needed for its target.
 - The **platform** provides the swap instructions if the backend cannot emit them directly.
 
-On a little-endian target, a big-endian declared value needs a swap and a little-endian one does not. On a big-endian target, the rule inverts. The current x86-64 backend hard-codes the little-endian rule. A new backend must derive it from the target, not copy the constant.
+On a little-endian target, a big-endian declared value needs a swap and a little-endian one does not. On a big-endian target, the rule inverts. All implemented native targets are little-endian, so each backend swaps when the declared order is big; `EssTarget.little_endian` records the target property for future big-endian ports.
 
-For 16-bit targets, `rol ax, 8` is a two-byte swap; for 32-bit, `bswap`/`rev`; for 64-bit, `bswap`/`rev`. Some targets have byte-reverse instructions only for certain widths; fall back to shifts and masks rather than assuming.
+The implemented swaps are `rol ax, 8` on x86-16, `rol`/`bswap` on x86-32 and x86-64 (with `bswap` unsupported for 64-bit values on x86-32), `rev`/`rev16` on ARM32, and a shift/mask byte loop on RISC-V. A new backend must derive the rule from its target rather than copy the x86-64 constant.
 
 ## 10. Common porting mistakes
 
 - **Assuming 64-bit pointers.** The AST stores 64-bit constants; a 16-bit target needs truncation rules and a documented address model.
 - **Reusing x86 register names.** `reg rax x: u64` will not work on ARM; validate or translate.
-- **Emitting all helpers.** The x86-64 backend always calls every platform emitter. A new platform must define all labels.
+- **Emitting all helpers.** Every native backend calls all seven platform emitters. A new platform must define all labels, even when most are stubs returning -1.
 - **Forgetting stack alignment.** The current frame convention assumes 16-byte alignment; a new ABI may require 8 or 4.
 - **Mixing host and target endianness.** The compiler's own `long long` layout is not the target's memory order.
 - **Using `system()` unquoted.** Paths with spaces break the link step today; a port should use an argv-based spawn or quote carefully.
 - **Changing the analyzer for one backend.** Keep semantic checks shared so all targets reject the same programs.
 - **Forgetting the bytecode tests.** The VM should remain independent of native codegen; run its tests after every front-end change.
 
-## 11. Suggested order of work
+## 11. Suggested order of work (completed for the current targets)
 
 1. **Freestanding x86-64**: keep the existing codegen, replace the platform layer with a halt loop and a static arena. This validates the boundary without touching instruction selection.
 2. **x86-32**: adapt the existing codegen to 32-bit registers and `int 0x80`; reuse most of the instruction selection.
@@ -299,8 +291,8 @@ For 16-bit targets, `rol ax, 8` is a two-byte swap; for 32-bit, `bswap`/`rev`; f
 4. **ARM32 / RISC-V**: write new backends; do not try to share x86 instruction selection.
 5. **VM**: keep the bytecode backend architecture-neutral and use it as a cross-check for front-end behavior.
 
-Each step should end with a compiling, running `.ess` example and a make target, consistent with the project rule that every feature is verified.
+Steps 1–4 are implemented and covered by `make test-cross`. The freestanding layer uses port 0xE9 for output; x86-16 maps `sys_write` to BIOS `int 10h`; ARM32 uses PL011 UART0; RISC-V uses the NS16550. Each step ends with a compiling, running `.ess` example: `examples/boot_ibm_pc.ess`, `examples/bare_arm32.ess`, and `examples/bare_riscv64.ess`.
 
 ## 12. Next
 
-Return to the documentation index at [README.md](README.md), or review the language reference in [03-SYNTAX-AND-TYPES.md](03-SYNTAX-AND-TYPES.md).
+Return to the documentation index at [README.md](README.md), or review the language reference in [03-SYNTAX-AND-TYPES.md](03-SYNTAX-AND-TYPES.md). To add another target, extend `src/target.c`, add a `codegen_<arch>.c/.h`, add a `platform_<target>.c`, wire a new `EssTargetId` into `src/platform.c`, and add a verification target to the Makefile.

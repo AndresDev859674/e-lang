@@ -7,6 +7,8 @@
 #include "lexer.h"
 #include "parser.h"
 #include "platform.h"
+#include "platform_internal.h"
+#include "target.h"
 #include "vm.h"
 
 #include <stdio.h>
@@ -16,7 +18,9 @@
 static void usage(FILE *stream)
 {
     fprintf(stream,
-            "usage: essc <input.ess> [-o output] [--endian=little|big] "
+            "usage: essc <input.ess> [-o output] "
+            "[--target=x86_64-linux|x86_64-freestanding|x86_32|x86_16|arm32|riscv64] "
+            "[--endian=little|big] [--org=addr] [--boot] "
             "[--emit-asm | --emit-bytecode | --vm]\n");
 }
 
@@ -81,6 +85,10 @@ int main(int argc, char **argv)
     int emit_bytecode = 0;
     int vm_mode = 0;
     int default_endian = ENDIAN_LITTLE;
+    const char *target_name = "x86_64-linux";
+    const EssTarget *target;
+    unsigned load_origin = 0;
+    int boot_sector = 0;
     char *source;
     char *output;
     char *asm_path;
@@ -104,6 +112,24 @@ int main(int argc, char **argv)
             emit_bytecode = 1;
         } else if (strcmp(argv[i], "--vm") == 0) {
             vm_mode = 1;
+        } else if (strcmp(argv[i], "--boot") == 0) {
+            boot_sector = 1;
+        } else if (strncmp(argv[i], "--target=", 9) == 0) {
+            target_name = argv[i] + 9;
+        } else if (strcmp(argv[i], "--target") == 0) {
+            if (++i >= argc) {
+                fprintf(stderr, "essc: --target needs a target name\n");
+                return 1;
+            }
+            target_name = argv[i];
+        } else if (strncmp(argv[i], "--org=", 6) == 0) {
+            char *end = NULL;
+            unsigned long value = strtoul(argv[i] + 6, &end, 0);
+            if (end == argv[i] + 6 || *end != '\0' || value > 0xFFFF) {
+                fprintf(stderr, "essc: invalid load address '%s'\n", argv[i] + 6);
+                return 1;
+            }
+            load_origin = (unsigned)value;
         } else if (strcmp(argv[i], "--endian=little") == 0) {
             default_endian = ENDIAN_LITTLE;
         } else if (strcmp(argv[i], "--endian=big") == 0) {
@@ -148,6 +174,18 @@ int main(int argc, char **argv)
         fprintf(stderr, "essc: input must be a .ess file ('%s')\n", input);
         return 1;
     }
+
+    target = target_lookup(target_name);
+    if (target == NULL) {
+        fprintf(stderr, "essc: unknown target '%s'\n", target_name);
+        return 1;
+    }
+    if (load_origin == 0) {
+        load_origin = boot_sector ? 0x7C00u : 0x100u;
+    }
+    platform_x86_16_set_config(load_origin, boot_sector);
+    platform_set_target(target->id);
+    analyzer_set_target(target->name, target->registers, target->register_count);
 
     output = output_option != NULL
         ? ess_strndup(output_option, strlen(output_option))
@@ -215,7 +253,7 @@ int main(int argc, char **argv)
         free(asm_path);
         goto fail;
     }
-    if (!codegen_x86_64(asm_file, program, err, sizeof(err))) {
+    if (!target->codegen(asm_file, program, err, sizeof(err))) {
         fprintf(stderr, "essc: %s\n", err);
         fclose(asm_file);
         free(obj_path);

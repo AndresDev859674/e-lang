@@ -1,0 +1,20 @@
+// ARMv7 VersatilePB bare metal. sys_write maps to the PL011 UART at
+// 0x101F1000; arenas come from a static .bss bump region, with no runtime.
+// The big-endian store is lowered to a single rev16 instruction sequence.
+
+fn main() -> u64 {
+    arena 4096 {
+        let buf: ptr<u8> = alloc(16);
+        let i: u32 = 0;
+        while (i < 16) {
+            buf[i] = 0;
+            i = i + 1;
+        }
+
+        let wire: ptr<be_u16> = buf;
+        wire[0] = 0x1234;          // memory bytes: 12 34
+
+        sys_write(1, "ARM32 bare metal\n", 17);
+    }
+    ret 0;
+}

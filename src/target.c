@@ -1,0 +1,108 @@
+#include "target.h"
+
+#include "codegen_arm32.h"
+#include "codegen_riscv64.h"
+#include "codegen_x86_16.h"
+#include "codegen_x86_32.h"
+#include "codegen_x86_64.h"
+
+#include <string.h>
+
+static const char *const x86_64_regs[] = {
+    "rax", "rbx", "rcx", "rdx", "rsi", "rdi",
+    "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"
+};
+
+static const char *const x86_32_regs[] = {
+    "eax", "ebx", "ecx", "edx", "esi", "edi", "ebp"
+};
+
+static const char *const x86_16_regs[] = {
+    "ax", "bx", "cx", "dx", "si", "di", "bp"
+};
+
+static const char *const arm32_regs[] = {
+    "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7",
+    "r8", "r9", "r10", "r11", "r12", "fp", "lr"
+};
+
+static const char *const riscv64_regs[] = {
+    "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7",
+    "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7",
+    "s8", "s9", "s10", "s11", "t0", "t1", "t2", "t3",
+    "t4", "t5", "t6", "x5", "x6", "x7", "x28", "x29", "x30", "x31"
+};
+
+static const EssTarget targets[] = {
+    {
+        ESS_TARGET_X86_64_LINUX, "x86_64-linux",
+        "x86-64 Linux ELF (nasm -f elf64 + ld)",
+        8, 1, 1, x86_64_regs,
+        sizeof(x86_64_regs) / sizeof(x86_64_regs[0]), codegen_x86_64
+    },
+    {
+        ESS_TARGET_X86_64_FREESTANDING, "x86_64-freestanding",
+        "x86-64 bare-metal ELF with a static .bss arena",
+        8, 1, 1, x86_64_regs,
+        sizeof(x86_64_regs) / sizeof(x86_64_regs[0]), codegen_x86_64
+    },
+    {
+        ESS_TARGET_X86_32, "x86_32",
+        "x86-32 Linux ELF (nasm -f elf32 + ld -m elf_i386)",
+        4, 1, 1, x86_32_regs,
+        sizeof(x86_32_regs) / sizeof(x86_32_regs[0]), codegen_x86_32
+    },
+    {
+        ESS_TARGET_X86_16, "x86_16",
+        "16-bit real-mode flat binary (.COM or boot sector)",
+        2, 1, 1, x86_16_regs,
+        sizeof(x86_16_regs) / sizeof(x86_16_regs[0]), codegen_x86_16
+    },
+    {
+        ESS_TARGET_ARM32, "arm32",
+        "ARMv7 bare metal (GAS + arm-none-eabi-ld)",
+        4, 1, 0, arm32_regs,
+        sizeof(arm32_regs) / sizeof(arm32_regs[0]), codegen_arm32
+    },
+    {
+        ESS_TARGET_RISCV64, "riscv64",
+        "RISC-V 64 bare metal (GAS + riscv64-elf-ld)",
+        8, 1, 0, riscv64_regs,
+        sizeof(riscv64_regs) / sizeof(riscv64_regs[0]), codegen_riscv64
+    }
+};
+
+const EssTarget *target_default(void)
+{
+    return &targets[0];
+}
+
+const EssTarget *target_lookup(const char *name)
+{
+    size_t i;
+
+    if (name == NULL) {
+        return NULL;
+    }
+    for (i = 0; i < sizeof(targets) / sizeof(targets[0]); ++i) {
+        if (strcmp(name, targets[i].name) == 0) {
+            return &targets[i];
+        }
+    }
+    return NULL;
+}
+
+int target_valid_register(const EssTarget *target, const char *name)
+{
+    size_t i;
+
+    if (target == NULL || name == NULL) {
+        return 0;
+    }
+    for (i = 0; i < target->register_count; ++i) {
+        if (strcmp(name, target->registers[i]) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}

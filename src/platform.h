@@ -1,11 +1,29 @@
 #ifndef ESS_PLATFORM_H
 #define ESS_PLATFORM_H
 
+#include "target.h"
+
 #include <stdio.h>
 
 /* OS- and executable-format-specific output. The parser, AST, analyzer and
- * x86-64 code generator never emit system calls or choose an object format;
- * they call these hooks instead. */
+ * code generators never emit system calls or choose an object format;
+ * they call these hooks instead. The hooks dispatch to the layer selected
+ * with --target. */
+
+typedef struct {
+    void (*emit_program_entry)(FILE *out, const char *entry_label);
+    void (*emit_exit_helper)(FILE *out);
+    void (*emit_write_helper)(FILE *out);
+    void (*emit_io_helpers)(FILE *out);
+    void (*emit_net_helpers)(FILE *out);
+    void (*emit_process_helpers)(FILE *out);
+    void (*emit_arena_helpers)(FILE *out);
+    int (*assemble_and_link)(const char *asm_path, const char *obj_path,
+                             const char *exe_path);
+} EssPlatformOps;
+
+/* Selects the platform layer before code generation. */
+void platform_set_target(EssTargetId target);
 
 /* Process entry point: calls entry_label and exits with its return value. */
 void platform_emit_program_entry(FILE *out, const char *entry_label);
@@ -18,7 +36,8 @@ void platform_emit_net_helpers(FILE *out);
 void platform_emit_process_helpers(FILE *out);
 void platform_emit_arena_helpers(FILE *out);
 
-/* Assembles NASM output and links a native executable. Returns 1 on success. */
+/* Assembles the generated text and links the target artifact. Returns 1 on
+ * success. For flat binaries obj_path is ignored. */
 int platform_assemble_and_link(const char *asm_path, const char *obj_path,
                                const char *exe_path);
 

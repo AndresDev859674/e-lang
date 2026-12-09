@@ -82,18 +82,33 @@ static int limit_reached(Ctx *ctx, int line, char *err, size_t err_size)
     return 1;
 }
 
+static const char *const default_regs[] = {
+    "rax", "rbx", "rcx", "rdx", "rsi", "rdi",
+    "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"
+};
+
+static const char *const *target_regs = default_regs;
+static size_t target_reg_count = sizeof(default_regs) / sizeof(default_regs[0]);
+static const char *target_name = "x86_64-linux";
+
+void analyzer_set_target(const char *name, const char *const *registers,
+                         size_t count)
+{
+    if (name != NULL && registers != NULL && count > 0) {
+        target_name = name;
+        target_regs = registers;
+        target_reg_count = count;
+    }
+}
+
 static int is_register(const char *name)
 {
-    static const char *regs[] = {
-        "rax", "rbx", "rcx", "rdx", "rsi", "rdi",
-        "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"
-    };
     size_t i;
     if (name == NULL) {
         return 0;
     }
-    for (i = 0; i < sizeof(regs) / sizeof(regs[0]); ++i) {
-        if (strcmp(name, regs[i]) == 0) {
+    for (i = 0; i < target_reg_count; ++i) {
+        if (strcmp(name, target_regs[i]) == 0) {
             return 1;
         }
     }
@@ -690,8 +705,9 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
                 return 0;
             }
             if (!is_register(stmt->reg_name)) {
-                set_error(err, err_size, "line %d: unknown register '%s'",
-                          stmt->line, stmt->reg_name);
+                set_error(err, err_size,
+                          "line %d: register '%s' is not available on target '%s'",
+                          stmt->line, stmt->reg_name, target_name);
                 return 0;
             }
             if (!check_expr(ctx, &stmt->value, err, err_size)) {

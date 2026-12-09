@@ -4,7 +4,7 @@
 
 # E// (`.ess`)
 
-**A small, brutally direct systems programming language that compiles to x86-64 assembly — no runtime, no libc, no build system, no ceremony.**
+**A small, brutally direct systems programming language that compiles to x86, ARM, and RISC-V assembly — no runtime, no libc, no build system, no ceremony.**
 
 <p align="center">
   <img src="https://shields.io/badge/release-0.2.0-46B884?style=flat&labelColor=111111"></a>
@@ -16,7 +16,7 @@
 > [!NOTE]
 > This programming language is still VERY EARLY and not as advanced as C, so don't expect it to take us that long to reach version 1.0.
 
-E// is built around a single idea: a systems programmer should be able to see, and control, exactly what the machine does. Source compiles to NASM, NASM assembles to ELF64, and the resulting binary talks to the kernel through raw syscalls. There is no garbage collector, no hidden allocator, and no C runtime in the output.
+E// is built around a single idea: a systems programmer should be able to see, and control, exactly what the machine does. Source compiles to target-specific assembly (NASM or GNU as), the assembler and linker produce an ELF or flat binary, and the program talks to the kernel, firmware, or UART directly. There is no garbage collector, no hidden allocator, and no C runtime in the output.
 
 ```ess
 fn main() -> u64 {
@@ -39,7 +39,7 @@ Hello World!
 
 E// targets the IBM PC class of efficiency: a tiny, fast, single-pass toolchain that stays understandable and fits comfortably on constrained hardware. The design constraints are deliberate:
 
-- **Zero bloat.** The full C99 compiler is about 105 KB; the bytecode VM is about 26 KB. Programs link no libc.
+- **Zero bloat.** The multi-target C99 compiler is about 240 KB; the bytecode VM stays about 26 KB. Programs link no libc.
 - **Zero GC and zero hidden allocation.** Memory comes from arenas, is owned explicitly, and is released deterministically at scope exit.
 - **No heavy build system.** One command compiles a program: `essc input.ess -o output`.
 - **Hardware is first-class.** Raw bytes, inline NASM, explicit register binding, bit-exact structs, and native byte-order swaps are language features.
@@ -53,10 +53,9 @@ Read the full rationale in [`docs/01-PHILOSOPHY.md`](docs/01-PHILOSOPHY.md).
 
 ### Requirements
 
-- A Linux x86-64 host
-- `gcc` (strict C99)
-- `nasm`
-- `ld` (GNU binutils)
+- A POSIX-like host with `gcc` (strict C99), `nasm`, and `ld`
+- Optional cross-toolchains for other targets: `arm-none-eabi-as`/`ld`, `riscv64-elf-as`/`ld` (or `riscv64-linux-gnu-*`)
+- Optional `qemu-system-arm`, `qemu-system-riscv64`, and `qemu-system-i386` for cross-target runtime checks
 - Python 3 only for the optional TCP integration test
 
 ### Build
@@ -65,6 +64,7 @@ Read the full rationale in [`docs/01-PHILOSOPHY.md`](docs/01-PHILOSOPHY.md).
 $ make            # builds ./essc and ./essvm
 $ make test       # language, memory, ownership, hardware, VM, bootstrap
 $ make test-advanced  # advanced: ELF reader, endianness, benchmark, TCP echo
+$ make test-cross     # all --target backends, boot sector, ARM/RISC-V UART
 ```
 
 ### Compile and run
@@ -78,23 +78,43 @@ Hello World!
 ### CLI
 
 ```text
-usage: essc <input.ess> [-o output] [--endian=little|big] [--emit-asm | --emit-bytecode | --vm]
+usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--org=addr] [--boot] [--emit-asm | --emit-bytecode | --vm]
 ```
 
 | Flag | Meaning |
 | --- | --- |
 | `-o <path>` | Output path. Defaults to the input name without `.ess`. |
+| `--target=<name>` | Backend/object format (see the target table below). Default `x86_64-linux`. |
 | `--endian=little` | Default byte order for unannotated multi-byte values (native default). |
 | `--endian=big` | Default byte order for unannotated multi-byte values. |
+| `--org=<addr>` | x86-16 load address; default `0x100` (`.COM`) or `0x7C00` with `--boot`. |
+| `--boot` | x86-16: pad to 512 bytes and append the `55 AA` boot signature. |
 | `--emit-asm` | Keep the generated `<output>.asm` next to the executable. |
 | `--emit-bytecode` | Write an `.essb` bytecode file instead of a native binary. |
 | `--vm` | Compile to bytecode and execute it immediately. |
 
 ```console
 $ ./essc examples/hello.ess --emit-asm -o build/hello   # keep build/hello.asm
+$ ./essc --target=x86_32 examples/hello.ess -o build/hello32
+$ ./essc --target=x86_16 --boot examples/boot_ibm_pc.ess -o build/boot.bin
+$ ./essc --target=arm32 examples/bare_arm32.ess -o build/bare_arm32
+$ ./essc --target=riscv64 examples/bare_riscv64.ess -o build/bare_riscv64
 $ ./essc examples/vm_test.ess --emit-bytecode -o build/vm_test.essb
 $ ./essvm build/vm_test.essb
 ```
+
+### Targets
+
+| `--target` | Output | Syscalls / firmware | Notes |
+| --- | --- | --- | --- |
+| `x86_64-linux` (default) | ELF64 | Linux `syscall` | Full language, including `str`/`vec<T>`, sockets, and `sys_run`. |
+| `x86_64-freestanding` | ELF64 | Port 0xE9 debug output; `cli; hlt` exit | Static `.bss` arena; full language. |
+| `x86_32` | ELF32 | `int 0x80` | 32-bit registers; static arena; no session-backed `str`/`vec<T>`. |
+| `x86_16` | Flat binary | BIOS `int 10h` teletype; `int 20h`/halt exit | 16-bit values, `.COM` or boot sector. |
+| `arm32` | ELF32 @ `0x10000` | PL011 UART0 MMIO | GNU as; `rev` swaps; `arm-none-eabi-*`. |
+| `riscv64` | ELF64 @ `0x80000000` | NS16550 UART MMIO | GNU as; shift/mask swaps; `riscv64-elf-*`. |
+
+`--emit-asm` works for every target even when its cross-assembler is absent. Bytecode (`--emit-bytecode`, `--vm`) ignores `--target`. See [`docs/12-PORTING-GUIDE.md`](docs/12-PORTING-GUIDE.md) for ABI and toolchain details.
 
 ---
 
@@ -110,7 +130,8 @@ Everything below is exercised by `make test` and `make test-advanced` in this re
 | **Types** | `u1`…`u64`, `bin<N>`, `ptr<T>`, `be_u16/32/64`, `le_u16/32/64`. |
 | **Bit-exact layouts** | `bitstruct` with arbitrary field widths and `pad: N;` zero padding, packed with `bitpack(...)`. |
 | **Hardware** | `raw { 0b…, 0x… }` emits exact bytes; `opbin` emits known opcodes; `asm { "..." }` emits verbatim NASM. |
-| **Registers** | `reg rax name: u64 = value;` binds a variable to a physical register. |
+| **Registers** | `reg rax name: u64 = value;` binds a variable to a physical register; the accepted names follow the selected `--target` (`r0`/`s2` on ARM/RISC-V, `ax`/`si` on x86-16). |
+| **Targets** | Six native backends selected by `--target`; x86-16 boot sectors, ARM/RISC-V bare-metal UART output, and freestanding arenas are verified by `make test-cross`. |
 | **Endianness** | Explicit `be_*`/`le_*` types, `@endian(big|little)` bitstructs, and `--endian=big` producing `rol`/`bswap` at storage boundaries. |
 | **Control flow** | `if`/`else`, `while`, comparisons, arithmetic (`+ - * / %`), shifts and bitwise operators (`<< >> & | ^`). |
 | **Syscalls** | `sys_write`, `sys_open`, `sys_read`, `sys_close`, `sys_run`, `argc`, `argv`, `rdtsc`, and TCP: `sys_socket`, `sys_bind`, `sys_listen`, `sys_accept`, `sys_setsockopt`. |
@@ -134,6 +155,9 @@ Everything below is exercised by `make test` and `make test-advanced` in this re
 | `examples/net_echo.ess` | TCP echo, per-connection arena | echoes `E// echo` |
 | `examples/fail_move.ess` | rejected use-after-move | one-line diagnostic |
 | `examples/fail_scope.ess` | rejected arena escape | one-line diagnostic |
+| `examples/boot_ibm_pc.ess` | x86-16 boot sector, BIOS text | 512 bytes, `55 AA` signature |
+| `examples/bare_arm32.ess` | ARM32 UART + static arena + `rev16` | `ARM32 bare metal` under QEMU |
+| `examples/bare_riscv64.ess` | RISC-V UART + arena + byte-reverse loop | `RISC-V bare metal` under QEMU |
 
 Concrete outputs:
 
@@ -218,7 +242,7 @@ Measured on the development machine with the current tree (`make all` first, the
 | `essc examples/hello.ess -o …` (full compile + NASM + LD) | **~12.6–13.3 ms** |
 | Same command, frontend only (`--emit-bytecode`) | **~1.0–1.5 ms** |
 | `essc examples/endian_test.ess` (full) | **~28–33 ms** |
-| `essc` binary | **105,200 bytes** |
+| `essc` binary (all six backends linked) | **~240,000 bytes** |
 | `essvm` binary | **25,800 bytes** |
 | Self-hosted stage 2 binary | **11,920 bytes** |
 | `hello` native binary | **9,744 bytes** |
@@ -236,11 +260,22 @@ The commonly quoted “~14 ms” and “12 KB self-hosted compiler” are theref
 │   ├── lexer.c              # tokens, literals, comments
 │   ├── parser.c             # grammar, types, statements, @endian
 │   ├── analyzer.c           # symbols, scopes, arenas, moves, arity
-│   ├── codegen_x86_64.c     # native NASM backend
+│   ├── codegen_x86_64.c     # x86-64 NASM backend (Linux + freestanding)
+│   ├── codegen_x86_32.c     # x86-32 NASM backend
+│   ├── codegen_x86_16.c     # 16-bit real-mode flat-binary backend
+│   ├── codegen_arm32.c      # ARMv7 GNU-as backend
+│   ├── codegen_riscv64.c    # RISC-V 64 GNU-as backend
 │   ├── codegen_bytecode.c   # portable bytecode backend
 │   ├── bytecode.c           # .essb reader/writer
 │   ├── vm.c                 # E//VM interpreter
+│   ├── target.c             # --target table and register validation data
+│   ├── platform.c           # runtime platform-layer dispatcher
 │   ├── platform_linux.c     # Linux x86-64 ABI and syscall helpers
+│   ├── platform_freestanding.c # x86-64 halt loop + static arena
+│   ├── platform_x86_32.c    # int 0x80 syscall layer
+│   ├── platform_x86_16.c    # BIOS teletype + flat binary layout
+│   ├── platform_arm32.c     # PL011 UART + linker setup
+│   ├── platform_riscv64.c   # NS16550 UART + linker setup
 │   └── main.c               # CLI and pipeline
 ├── src_ess/essc.ess         # self-hosted bootstrap compiler written in E//
 ├── examples/                # positive, negative, hardware, network examples
@@ -286,7 +321,7 @@ Honesty is part of the design. The current implementation is intentionally small
 - No general structs or arrays. `bitstruct` only packs fields into a single integer.
 - No unary minus, `!`, or `~`. Use `0 - x` for negation.
 - No casts, character literals, floating point, or string interpolation.
-- Native pointer indexing is a **byte offset**, not an element offset: for `ptr<u32> p`, the x86-64 backend's `p[1]` addresses `base + 1` with a four-byte access width. The bytecode VM instead scales the index by the element size, so the same expression addresses `base + 4` there.
+- Native pointer indexing is a **byte offset**, not an element offset: for `ptr<u32> p`, a native backend's `p[1]` addresses `base + 1` with a four-byte access width. The bytecode VM instead scales the index by the element size, so the same expression addresses `base + 4` there.
 - Comparisons are signed (`setl`/`setg`), while division is unsigned (`div`).
 - Scalar `be_*`/`le_*` slot swaps are native-only; the VM applies byte order for typed pointer loads/stores.
 - The bytecode backend supports straight-line code only: no `if`/`while`, no `* / %` or shifts, and no file or socket builtins.

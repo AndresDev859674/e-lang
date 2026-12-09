@@ -12,7 +12,8 @@ OBJECTS := $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(ESSC_SOURCES))
 VM_OBJECTS := $(BUILD_DIR)/essvm.o $(BUILD_DIR)/vm.o \
               $(BUILD_DIR)/bytecode.o $(BUILD_DIR)/common.o
 
-.PHONY: all clean test bootstrap advanced test-advanced test-endian
+.PHONY: all clean test bootstrap advanced test-advanced test-endian \
+        test-targets test-cross test-x86-16 test-arm32 test-riscv64
 
 all: $(TARGET) $(VM_TARGET)
 
@@ -164,6 +165,73 @@ test: $(TARGET) $(VM_TARGET) bootstrap
 	    echo "truncated .essb was not rejected"; exit 1; \
 	  fi && \
 	  echo "Bytecode check: truncated .essb rejected"
+
+# Native artifact verification for every --target. --emit-asm keeps the text
+# even for a target whose toolchain is not installed on the host.
+test-targets: $(TARGET)
+	@mkdir -p $(BUILD_DIR)/targets
+	@for t in x86_64-linux x86_64-freestanding x86_32 x86_16 arm32 riscv64; do \
+	  ./$(TARGET) --target=$$t --emit-asm examples/hello.ess \
+	    -o $(BUILD_DIR)/targets/hello_$$t || exit 1; \
+	  test -s $(BUILD_DIR)/targets/hello_$$t.asm || exit 1; \
+	  test -s $(BUILD_DIR)/targets/hello_$$t || exit 1; \
+	  echo "Target $$t: assembly and artifact generated"; \
+	done
+	@./$(BUILD_DIR)/targets/hello_x86_32 | grep -q 'Hello World!' && \
+	  echo "x86_32 test passed: 32-bit ELF executed via int 0x80"
+
+test-x86-16: $(TARGET)
+	@mkdir -p $(BUILD_DIR)
+	@./$(TARGET) --target=x86_16 --boot examples/boot_ibm_pc.ess \
+	  -o $(BUILD_DIR)/boot_ibm_pc.bin
+	@test "$$(stat -c %s $(BUILD_DIR)/boot_ibm_pc.bin)" -eq 512 && \
+	  test "$$(od -An -tx1 -j 510 -N 2 $(BUILD_DIR)/boot_ibm_pc.bin | tr -d ' \n')" = "55aa" && \
+	  echo "x86_16 test passed: 512-byte boot sector with 55 AA signature"
+	@./$(TARGET) --target=x86_16 examples/hello.ess \
+	  -o $(BUILD_DIR)/hello_x86_16.com && \
+	  file $(BUILD_DIR)/hello_x86_16.com | grep -q 'DOS executable' && \
+	  echo "x86_16 test passed: .COM flat binary"
+
+test-arm32: $(TARGET)
+	@mkdir -p $(BUILD_DIR)
+	@./$(TARGET) --target=arm32 examples/bare_arm32.ess \
+	  -o $(BUILD_DIR)/bare_arm32
+	@arm-none-eabi-readelf -h $(BUILD_DIR)/bare_arm32 | grep -q 'Machine:.*ARM' && \
+	  echo "arm32 test passed: ARM ELF assembled and linked"
+	@if command -v qemu-system-arm >/dev/null 2>&1; then \
+	  timeout 10 qemu-system-arm -M versatilepb -cpu arm1176 -m 128M \
+	    -kernel $(BUILD_DIR)/bare_arm32 -nographic -monitor none \
+	    -serial stdio -no-reboot > $(BUILD_DIR)/bare_arm32.out 2>&1 || true; \
+	  grep -q 'ARM32 bare metal' $(BUILD_DIR)/bare_arm32.out && \
+	    echo "arm32 test passed: UART output under QEMU"; \
+	else \
+	  echo "arm32: QEMU not installed, link check only"; \
+	fi
+
+test-riscv64: $(TARGET)
+	@mkdir -p $(BUILD_DIR)
+	@./$(TARGET) --target=riscv64 examples/bare_riscv64.ess \
+	  -o $(BUILD_DIR)/bare_riscv64
+	@riscv64-elf-readelf -h $(BUILD_DIR)/bare_riscv64 | grep -q 'Machine:.*RISC-V' && \
+	  echo "riscv64 test passed: RV64 ELF assembled and linked"
+	@if command -v qemu-system-riscv64 >/dev/null 2>&1; then \
+	  timeout 10 qemu-system-riscv64 -M virt -m 128M -bios none \
+	    -kernel $(BUILD_DIR)/bare_riscv64 -nographic -monitor none \
+	    -serial stdio -no-reboot > $(BUILD_DIR)/bare_riscv64.out 2>&1 || true; \
+	  grep -q 'RISC-V bare metal' $(BUILD_DIR)/bare_riscv64.out && \
+	    echo "riscv64 test passed: UART output under QEMU"; \
+	else \
+	  echo "riscv64: QEMU not installed, link check only"; \
+	fi
+
+test-cross: test-targets test-x86-16 test-arm32 test-riscv64
+	@if ./$(TARGET) --target=arm32 tests/fail_wrong_register.ess \
+	  -o $(BUILD_DIR)/bad_register > $(BUILD_DIR)/bad_register.err 2>&1; then \
+	  echo "x86 register was accepted on arm32"; exit 1; \
+	fi && test "$$(wc -l < $(BUILD_DIR)/bad_register.err)" -eq 1 && \
+	  grep -q "register 'rax' is not available on target 'arm32'" \
+	    $(BUILD_DIR)/bad_register.err && \
+	  echo "Target check passed: foreign register rejected with one line"
 
 clean:
 	rm -rf $(BUILD_DIR) $(TARGET) $(VM_TARGET)

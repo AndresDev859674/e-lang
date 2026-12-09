@@ -108,7 +108,7 @@ The extra NUL is deliberate: builtins such as `sys_open` and `sys_run` expect C-
 ## 4. CLI reference
 
 ```text
-usage: essc <input.ess> [-o output] [--endian=little|big] [--emit-asm | --emit-bytecode | --vm]
+usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--org=addr] [--boot] [--emit-asm | --emit-bytecode | --vm]
 ```
 
 Examples:
@@ -121,6 +121,10 @@ $ ./essvm build/vm_test.essb
 $ ./essc examples/vm_test.ess --vm                         # compile and run in-process
 $ ./essc --endian=big examples/endian_test.ess -o build/endian_test_be
 $ ./essc --endian big examples/endian_test.ess -o build/endian_test_be
+$ ./essc --target=x86_32 examples/hello.ess -o build/hello32
+$ ./essc --target=x86_16 --boot examples/boot_ibm_pc.ess -o build/boot.bin
+$ ./essc --target=arm32 examples/bare_arm32.ess -o build/bare_arm32
+$ ./essc --target=riscv64 examples/bare_riscv64.ess -o build/bare_riscv64
 ```
 
 Rules:
@@ -129,6 +133,8 @@ Rules:
 - Without `-o`, the output is the input path without the extension. With `--emit-bytecode`, the default extension is `.essb`.
 - `--emit-asm` still links a native executable; it just does not delete `<output>.asm`.
 - If assembly or linking fails, `essc` keeps the `.asm` file and prints its path for debugging.
+- `--target` selects a native backend (`x86_64-linux`, `x86_64-freestanding`, `x86_32`, `x86_16`, `arm32`, `riscv64`). Bytecode modes ignore it. See [12-PORTING-GUIDE.md](12-PORTING-GUIDE.md).
+- `--org` and `--boot` configure the x86-16 flat binary; `--boot` pads to 512 bytes with the `55 AA` signature.
 - `--vm` and `--emit-bytecode` use the portable backend, which supports a smaller language subset. See [11-EVM-BYTECODE.md](11-EVM-BYTECODE.md).
 - `--endian` affects unannotated multi-byte types. Explicit `be_*`/`le_*` types and `@endian` bitstructs keep their declared order. See [07-ENDIANNESS.md](07-ENDIANNESS.md).
 
