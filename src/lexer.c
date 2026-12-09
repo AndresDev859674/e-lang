@@ -72,6 +72,30 @@ int lexer_tokenize(const char *source, TokenList *out, char *err, size_t err_siz
             }
             continue;
         }
+        if (c == '/' && i + 1 < length && source[i + 1] == '*') {
+            int closed = 0;
+
+            i += 2; /* opening '/' and '*' */
+            while (i < length) {
+                if (source[i] == '\n') {
+                    ++line;
+                    ++i;
+                } else if (source[i] == '*' && i + 1 < length &&
+                           source[i + 1] == '/') {
+                    i += 2; /* closing '*' and '/' */
+                    closed = 1;
+                    break;
+                } else {
+                    ++i;
+                }
+            }
+            if (!closed) {
+                lex_error(err, err_size, token_line, "unterminated block comment");
+                lexer_free(out);
+                return 0;
+            }
+            continue;
+        }
 
         if (c == '"') {
             size_t cap = 16;

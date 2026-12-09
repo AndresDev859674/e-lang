@@ -1,10 +1,7 @@
-/essc
-/build/
+essc
+essvm
+build/
 *.o
 *.asm
-./essc
-./esswm
-./essvm
-essvm
-
+*.essb
 AGENTS.md
