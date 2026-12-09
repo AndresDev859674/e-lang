@@ -1,0 +1,658 @@
+.. _03-syntax-and-types:
+
+=====================
+03 — Syntax and Types
+=====================
+
+This is the reference for the language as implemented by ``src/lexer.c``, ``src/parser.c``, and ``src/analyzer.c``. It describes the real surface, including the gaps.
+
+.. _1-program-structure:
+
+1. Program structure
+--------------------
+
+A ``.ess`` file is a sequence of function definitions and bitstruct definitions:
+
+.. code-block:: ebnf
+
+   program     = { function | bitstruct } ;
+   function    = "fn" IDENT "(" ")" "->" type "{" { statement } "}" ;
+   bitstruct   = [ "@endian" "(" ( "big" | "little" ) ")" ]
+                 "bitstruct" IDENT "{" { field } "}" ;
+   field       = IDENT ":" type ";" | "pad" ":" INTEGER ";" ;
+
+- At least one function must exist, and it must be named ``main``.
+- Function names must be unique.
+- Parameters are rejected with ``parameters are not supported``.
+- Only ``main`` is invoked by the generated ``_start``. Other functions are emitted into the assembly but cannot be called from E// source.
+- There are no global variables, imports, modules, or type declarations other than ``bitstruct``.
+
+Minimal program:
+
+.. code-block:: text
+
+   fn main() -> u64 {
+       ret 0;
+   }
+
+.. _2-comments-and-whitespace:
+
+2. Comments and whitespace
+--------------------------
+
+Both ``//`` line comments and C-style ``/* ... */`` block comments are supported:
+
+.. code-block:: text
+
+   /* This comment spans
+      two lines. */
+   fn main() -> u64 {
+       // A line comment lasts to the end of the line.
+       ret 0; /* A block comment can follow code. */
+   }
+
+- A block comment may contain newlines; each newline advances the lexer's line counter, so tokens and diagnostics after the comment keep their real line numbers.
+- Block comments do not nest. The first ``*/`` closes the comment.
+- An unclosed block comment is rejected at EOF with a one-line diagnostic: ``line N: unterminated block comment``, where ``N`` is the line on which the comment began.
+
+Whitespace (spaces, tabs, newlines, carriage returns) is insignificant except as a token separator.
+
+.. _3-literals:
+
+3. Literals
+-----------
+
+.. _integer-literals:
+
+Integer literals
+~~~~~~~~~~~~~~~~
+
+.. code-block:: text
+
+   let a: u64 = 42;
+   let b: u64 = 0xFF;
+   let c: u64 = 0b1011_0010;
+   let d: u64 = 0b1111;
+
++-------------+-----------------------------------------+------------------------------------------------------+
+| Form        | Example                                 | Notes                                                |
++=============+=========================================+======================================================+
+| Decimal     | ``42``                                  | digits ``0-9``                                       |
++-------------+-----------------------------------------+------------------------------------------------------+
+| Hexadecimal | ``0xFF``, ``0Xcc``                      | ``0x``/``0X``, at least one hex digit                |
++-------------+-----------------------------------------+------------------------------------------------------+
+| Binary      | ``0b1010``, ``0B1010``, ``0b1011_0010`` | ``0b``/``0B``; underscores ignored; at least one bit |
++-------------+-----------------------------------------+------------------------------------------------------+
+
+All integer literals are stored as a signed 64-bit value. There is no suffix syntax, no character literal, and no floating point.
+
+.. _string-literals:
+
+String literals
+~~~~~~~~~~~~~~~
+
+.. code-block:: text
+
+   let s: ptr<u8> = "Hello\n";
+   let raw: ptr<u8> = "\x41"; // ERROR: \x is not an escape
+
+Supported escapes:
+
++--------+----------+
+| Escape | Byte     |
++========+==========+
+| ``\n`` | ``0x0A`` |
++--------+----------+
+| ``\r`` | ``0x0D`` |
++--------+----------+
+| ``\t`` | ``0x09`` |
++--------+----------+
+| ``\0`` | ``0x00`` |
++--------+----------+
+| ``\\`` | ``0x5C`` |
++--------+----------+
+| ``\"`` | ``0x22`` |
++--------+----------+
+
+String literals are not NUL-terminated in the source value. The native backend appends a NUL byte when emitting each literal into ``.rodata``, so a string can be passed to path/command syscalls. The literal's length is the length before that appended NUL.
+
+A newline inside a string is an error (``unterminated string literal``). An unknown escape is an error (``unknown escape sequence``).
+
+.. _4-types:
+
+4. Types
+--------
+
+E// stores every variable in a 64-bit slot (or a physical register), but the declared type carries width and byte-order metadata used by loads, stores, and pointer indexing.
+
+.. _integer-and-bit-exact-types:
+
+Integer and bit-exact types
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
++------------+------------------------+-------+
+| Syntax     | Meaning                | Width |
++============+========================+=======+
+| ``u8``     | unsigned byte          | 8     |
++------------+------------------------+-------+
+| ``u16``    | unsigned word          | 16    |
++------------+------------------------+-------+
+| ``u64``    | unsigned double word   | 64    |
++------------+------------------------+-------+
+| ``u<N>``   | generic unsigned width | 1–64  |
++------------+------------------------+-------+
+| ``bin<N>`` | fixed bit width        | 1–64  |
++------------+------------------------+-------+
+
+``u32`` is accepted through the generic ``u<N>`` rule, as are ``u1``, ``u4``, ``u63``, and so on. ``u8``, ``u16``, and ``u64`` are recognized as special cases but behave like ``u<N>`` with the same widths.
+
+.. code-block:: text
+
+   let byte: u8 = 0xFF;
+   let nibble: u4 = 0b1010;
+   let tiny: u1 = 1;
+   let wide: u63 = 7;
+   let bits: bin<4> = 0b1010;
+
+The declared width primarily affects:
+
+- byte-order conversion (``width > 8`` can be swapped),
+- pointer target size for ``ptr<T>``,
+- bitstruct field layout.
+
+Arithmetic itself is 64-bit. Assigning a ``u8`` value to a ``u64`` variable, or a ``u64`` value to a ``u8``, is allowed and is not diagnosed.
+
+.. _pointer-types:
+
+Pointer types
+~~~~~~~~~~~~~
+
+.. code-block:: text
+
+   let p: ptr<u8> = "text";
+   let q: ptr<u16> = 0xB8000;
+   let r: ptr<be_u32> = 0x4000;
+
+- ``ptr<T>`` stores an address in a 64-bit slot.
+- ``T`` must resolve to ``u8``, ``u16``, ``u32``, or ``u64`` (a width of 8, 16, 32, or 64).
+- The pointer's element size is ``width / 8`` bytes.
+- The pointer's byte order comes from ``T`` (``be_u16``, ``le_u32``, or default).
+- ``ptr<bin<8>>`` and ``ptr<u4>`` are rejected: the target must be exactly 8/16/32/64 bits.
+
+**Native indexing is byte-addressed.** For ``let p: ptr<u32> = base;``, the x86-64 backend loads/stores at ``base + i``, not ``base + i * 4``. The element size selects the load/store width (4 bytes), not the address stride. This is a deliberate low-level choice and a common source of surprise; see `§11 <11-current-limitations_>`_. The bytecode VM currently differs: it scales the index by the element size, so ``p[1]`` is ``base + 4`` there. Keep typed indexing simple or use byte pointers if a program must behave identically on both backends.
+
+.. code-block:: text
+
+   arena 64 {
+       let mem: ptr<u8> = alloc(16);
+       let w: ptr<u32> = mem;
+       w[1] = 0x11223344;   // writes at mem + 1, four bytes wide
+   }
+
+.. _explicit-byte-order-types:
+
+Explicit byte-order types
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
++------------+-------+---------------+
+| Syntax     | Width | Byte order    |
++============+=======+===============+
+| ``be_u16`` | 16    | big-endian    |
++------------+-------+---------------+
+| ``be_u32`` | 32    | big-endian    |
++------------+-------+---------------+
+| ``be_u64`` | 64    | big-endian    |
++------------+-------+---------------+
+| ``le_u16`` | 16    | little-endian |
++------------+-------+---------------+
+| ``le_u32`` | 32    | little-endian |
++------------+-------+---------------+
+| ``le_u64`` | 64    | little-endian |
++------------+-------+---------------+
+
+These can be used as scalar types or as pointer targets:
+
+.. code-block:: text
+
+   let port: be_u16 = 8080;          // logical value preserved
+   let wire: ptr<be_u16> = buf;      // bytes written big-endian
+
+A scalar ``be_*`` value keeps its logical numeric value across reads and arithmetic; the native backend swaps the storage representation at slot boundaries. A typed pointer applies the swap at the memory load/store instead. Details and generated instructions are in `07-ENDIANNESS.md <07-ENDIANNESS.rst>`_.
+
+.. _bitstructs:
+
+Bitstructs
+~~~~~~~~~~
+
+.. code-block:: text
+
+   @endian(big)
+   bitstruct NetHeader {
+       src_port: u16;
+       dst_port: u16;
+       length: u32;
+   }
+
+- Fields are packed into one integer value; the total width must be 1–64 bits when used by ``bitpack``.
+- Each field's width comes from its type (or from ``pad: N;``).
+- ``pad: N;`` reserves ``N`` zero-filled bits.
+- ``@endian(big)`` places the first field in the most significant bits; ``@endian(little)`` places it in the least significant bits.
+- An unannotated bitstruct uses the program default (``little``, or ``--endian=big``).
+- A bitstruct is not a runtime object. You create a value with ``bitpack(...)`` and read it back with shifting/masking or by storing it through a pointer.
+
+.. code-block:: text
+
+   bitstruct Flags {
+       low: u4;
+       pad: 4;
+       high: u4;
+   }
+
+   fn main() -> u64 {
+       let v: u64 = bitpack(Flags, 0b1010, 0b11);
+       // v = 0x30A
+       ret 0;
+   }
+
+.. _5-variables-and-registers:
+
+5. Variables and registers
+--------------------------
+
+.. _let:
+
+``let``
+~~~~~~~
+
+.. code-block:: text
+
+   let name: type = expression;
+
+- The initializer is mandatory.
+- The declared type is recorded and used for endianness and pointer behavior; it is not a strict type checker.
+- Re-declaring the same name in an inner scope shadows the outer name.
+- Re-declaring the same name in the same scope is allowed by the parser/analyzer; the later declaration wins for subsequent lookups.
+
+.. _reg:
+
+``reg``
+~~~~~~~
+
+.. code-block:: text
+
+   reg rbx counter: u64 = 41;
+   counter = counter + 1;
+
+- Binds the variable to a physical x86-64 register instead of a stack slot.
+- Supported register names: ``rax``, ``rbx``, ``rcx``, ``rdx``, ``rsi``, ``rdi``, ``r8``–``r15``.
+- ``rbp`` and ``rsp`` are not accepted.
+- The initializer is mandatory.
+- Assignment updates the physical register directly.
+- **Caution:** the backend uses ``rax``, ``rcx``, ``rdx``, ``r10``, and ``r11`` as scratch registers, and syscalls clobber ``rcx`` and ``r11``. Binding those registers can produce surprising interactions. ``examples/fib_bench.ess`` binds ``rbx``, ``r12``, ``r13``, ``r14``, and briefly ``rax``, and snapshots values before scratch-register use.
+
+.. _6-statements:
+
+6. Statements
+-------------
+
+.. _assignment:
+
+Assignment
+~~~~~~~~~~
+
+.. code-block:: text
+
+   name = expression;
+
+The target must already be declared. Register-bound targets are written directly.
+
+.. _indexed-store:
+
+Indexed store
+~~~~~~~~~~~~~
+
+.. code-block:: text
+
+   name[index] = expression;
+
+``name`` must be a declared pointer or integer variable. In the native backend the address is ``name + index`` (byte offset); in the bytecode VM it is ``name + index * element_size`` (element-scaled). See `§4 <4-types_>`_ for the full distinction. The store width is the pointer's element size (1, 2, 4, or 8 bytes), or 1 byte for a non-pointer base. Byte order follows the pointer type. If the value is a **directly stored** ``bitpack(...)`` whose bitstruct has an explicit ``@endian``, that annotation overrides the pointer's order for that store. Storing the packed value through an intermediate ``let`` discards the annotation, because the intermediate variable is an ordinary ``u64``.
+
+.. _blocks:
+
+Blocks
+~~~~~~
+
+.. code-block:: text
+
+   {
+       let inner: u64 = 1;
+   }
+
+Blocks create a lexical scope. Local stack slots are released at the closing brace. Arena pointers declared inside become expired when the arena closes.
+
+.. _if-else:
+
+``if`` / ``else``
+~~~~~~~~~~~~~~~~~
+
+.. code-block:: text
+
+   if (condition) {
+       // then
+   } else {
+       // else
+   }
+
+- Parentheses around the condition are required.
+- Braces are required.
+- ``else`` must be followed by ``{``; use ``else { if (...) { ... } }`` instead of ``else if``.
+- A comparison condition lowers to a direct conditional jump; any other expression is tested for zero/nonzero.
+- Conditions are 64-bit integer comparisons; see the signedness note in `§11 <11-current-limitations_>`_.
+
+.. _while:
+
+``while``
+~~~~~~~~~
+
+.. code-block:: text
+
+   while (condition) {
+       // body
+   }
+
+- Parentheses and braces required.
+- Re-evaluates the condition at the top of each iteration.
+- No ``break``, ``continue``, ``for``, or ``loop``.
+
+.. _arena:
+
+``arena``
+~~~~~~~~~
+
+.. code-block:: text
+
+   arena 4096 {
+       let buf: ptr<u8> = alloc(1024);
+   }
+
+Creates a fixed-capacity arena for the duration of the block. See `04-MEMORY-AND-ARENAS.md <04-MEMORY-AND-ARENAS.rst>`_.
+
+.. _ret:
+
+``ret``
+~~~~~~~
+
+.. code-block:: text
+
+   ret expression;
+
+Returns a 64-bit value. The value is placed in ``rax``; the generated epilogue restores ``rsp``/``rbp`` and returns. A function that falls off the end implicitly returns ``0`` (the code generator appends ``mov rax, 0`` before the epilogue).
+
+.. _raw:
+
+``raw``
+~~~~~~~
+
+.. code-block:: text
+
+   raw {
+       0b10010000,   // NOP
+       0xCC          // INT3
+   }
+
+Emits each byte verbatim with ``db 0xNN``. Commas are optional. A trailing ``;`` is optional. Bytes must be in ``0..255``.
+
+.. _opbin:
+
+``opbin``
+~~~~~~~~~
+
+.. code-block:: text
+
+   opbin nop;        // 0x90
+   opbin int3;       // 0xCC
+   opbin 0x90;       // numeric form
+
+Named opcodes:
+
++----------+----------+
+| Name     | Byte     |
++==========+==========+
+| ``nop``  | ``0x90`` |
++----------+----------+
+| ``int3`` | ``0xCC`` |
++----------+----------+
+| ``hlt``  | ``0xF4`` |
++----------+----------+
+| ``cli``  | ``0xFA`` |
++----------+----------+
+| ``sti``  | ``0xFB`` |
++----------+----------+
+| ``cld``  | ``0xFC`` |
++----------+----------+
+| ``std``  | ``0xFD`` |
++----------+----------+
+| ``ret``  | ``0xC3`` |
++----------+----------+
+
+An unknown name is a parse error. A numeric byte is range-checked like a ``raw`` byte.
+
+.. _asm:
+
+``asm``
+~~~~~~~
+
+.. code-block:: text
+
+   asm {
+       "nop"
+       "mov rax, rbx"
+   }
+
+Each string is emitted as one NASM line, indented by four spaces. Commas between strings are optional. A trailing ``;`` is optional. E// does not parse or validate the assembly; ``nasm`` does. Register names bound with ``reg`` are visible to inline assembly as their physical registers.
+
+.. _7-expressions:
+
+7. Expressions
+--------------
+
+.. _primary-expressions:
+
+Primary expressions
+~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: text
+
+   42
+   0xFF
+   "text"
+   name
+   name[index]
+   move name
+   alloc(1024)
+   bitpack(Flags, 0b1010, 0b11)
+   (arguments)
+
+.. _operators-and-precedence:
+
+Operators and precedence
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+From **highest** to **lowest** binding:
+
++-------+-----------------------------------------+---------------+
+| Level | Operators                               | Associativity |
++=======+=========================================+===============+
+| 1     | primary, parentheses                    | —             |
++-------+-----------------------------------------+---------------+
+| 2     | ``*`` ``/`` ``%``                       | left          |
++-------+-----------------------------------------+---------------+
+| 3     | ``+`` ``-``                             | left          |
++-------+-----------------------------------------+---------------+
+| 4     | ``<<`` ``>>``                           | left          |
++-------+-----------------------------------------+---------------+
+| 5     | ``&``                                   | left          |
++-------+-----------------------------------------+---------------+
+| 6     | ``^``                                   | left          |
++-------+-----------------------------------------+---------------+
+| 7     | ``\|``                                  | left          |
++-------+-----------------------------------------+---------------+
+| 8     | ``==`` ``!=`` ``<`` ``<=`` ``>`` ``>=`` | left          |
++-------+-----------------------------------------+---------------+
+
+Comparisons are ordinary binary operators returning ``0`` or ``1``. There is no short-circuit ``&&``/``||``.
+
+.. _builtins:
+
+Builtins
+~~~~~~~~
+
+Builtins are recognized by name and fixed arity. Calling a builtin with the wrong number of arguments is a compile-time error.
+
++--------------------------------------------------------+-------+----------------------------------+-------------------------+
+| Builtin                                                | Arity | Result                           | Usable as               |
++========================================================+=======+==================================+=========================+
+| ``argc()``                                             | 0     | process argument count           | expression              |
++--------------------------------------------------------+-------+----------------------------------+-------------------------+
+| ``argv(i)``                                            | 1     | pointer to argument ``i``        | expression              |
++--------------------------------------------------------+-------+----------------------------------+-------------------------+
+| ``sys_open(path, flags)``                              | 2     | fd, or negative error            | expression or statement |
++--------------------------------------------------------+-------+----------------------------------+-------------------------+
+| ``sys_read(fd, buf, len)``                             | 3     | bytes read, or negative error    | expression or statement |
++--------------------------------------------------------+-------+----------------------------------+-------------------------+
+| ``sys_close(fd)``                                      | 1     | 0 or negative error              | expression or statement |
++--------------------------------------------------------+-------+----------------------------------+-------------------------+
+| ``sys_run(command)``                                   | 1     | shell exit status                | expression or statement |
++--------------------------------------------------------+-------+----------------------------------+-------------------------+
+| ``sys_socket(domain, type, protocol)``                 | 3     | fd, or negative error            | expression              |
++--------------------------------------------------------+-------+----------------------------------+-------------------------+
+| ``sys_bind(fd, addr, len)``                            | 3     | 0 or negative error              | expression              |
++--------------------------------------------------------+-------+----------------------------------+-------------------------+
+| ``sys_listen(fd, backlog)``                            | 2     | 0 or negative error              | expression              |
++--------------------------------------------------------+-------+----------------------------------+-------------------------+
+| ``sys_accept(fd, addr, addrlen)``                      | 3     | connection fd, or negative error | expression              |
++--------------------------------------------------------+-------+----------------------------------+-------------------------+
+| ``sys_setsockopt(fd, level, optname, optval, optlen)`` | 5     | 0 or negative error              | expression              |
++--------------------------------------------------------+-------+----------------------------------+-------------------------+
+| ``rdtsc()``                                            | 0     | timestamp counter                | expression              |
++--------------------------------------------------------+-------+----------------------------------+-------------------------+
+
+Special statement-only forms:
+
+.. code-block:: text
+
+   sys_write(fd, ptr, len);   // 3 arguments, no result
+   send_buffer(value);        // 1 argument, ownership sink, emits no code
+
+``sys_write`` is **not** an expression builtin; it can only be used as a statement. The socket builtins, ``argc``, ``argv``, ``rdtsc``, and the file builtins are expression builtins. ``sys_open``, ``sys_read``, ``sys_close``, and ``sys_run`` may also be used in statement position; their result is then discarded.
+
+Any other ``name(...)`` in statement position is rejected as ``unknown function``. There is no user-function call syntax.
+
+.. _8-scoping-and-shadowing:
+
+8. Scoping and shadowing
+------------------------
+
+.. code-block:: text
+
+   fn main() -> u64 {
+       let x: u64 = 1;
+       {
+           let x: u64 = 2;   // shadows outer x
+           sys_write(1, "inner\n", 6);
+       }
+       // outer x is visible again
+       ret x;
+   }
+
+The analyzer searches symbols from the most recent declaration backwards. Slots from closed scopes are reused. Arena pointers are tracked by arena identity and are rejected after their arena closes.
+
+.. _9-diagnostics:
+
+9. Diagnostics
+--------------
+
+Errors are printed by ``essc`` as:
+
+.. code-block:: text
+
+   essc: <file>: <message>
+
+where ``<message>`` usually begins with ``line N:``. Examples:
+
+.. code-block:: text
+
+   line 6: use of moved 'buf'
+   line 6: arena pointer 'p' out of scope
+   line 3: alloc outside arena
+   line 1: parameters are not supported
+   line 1: unknown type 'f32'
+   line 1: expected expression
+   line 1: undeclared 'x'
+   line 1: register 'rbp' is not available on target 'x86_64-linux'
+   line 1: bitpack needs 4 values
+   line 1: byte out of range
+   line 2: unterminated block comment
+   line 1: duplicate function 'main'
+   line 1: no 'main' function
+
+The analyzer intentionally does not diagnose unused variables, widening, raw addresses, or unreachable code.
+
+.. _10-complete-example:
+
+10. Complete example
+--------------------
+
+.. code-block:: text
+
+   // Pack and unpack a big-endian header, then print its bytes.
+   @endian(big)
+   bitstruct Header {
+       magic: u16;
+       kind: u8;
+       pad: 8;
+   }
+
+   fn main() -> u64 {
+       arena 64 {
+           let buf: ptr<u8> = alloc(8);
+
+           // 0xBEEF in the high 16 bits, 0x2A next, 8 zero bits.
+           let h: u64 = bitpack(Header, 0xBEEF, 0x2A);
+           let out: ptr<be_u32> = buf;
+           out[0] = h;
+
+           sys_write(1, buf, 4);
+       }
+       ret 0;
+   }
+
+The bytes written are ``BE EF 2A 00`` on a little-endian host: the big-endian bitstruct places ``0xBEEF`` in the most significant bits, and the explicit ``be_u32`` pointer swaps the 32-bit value at the store boundary. Because ``h`` is an intermediate ``u64``, the bitstruct annotation is no longer attached at the store; with a plain ``ptr<u32>`` the bytes would be ``00 2A EF BE``. To carry the annotation through, store ``bitpack(...)`` directly: ``out[0] = bitpack(Header, 0xBEEF, 0x2A);``.
+
+.. _11-current-limitations:
+
+11. Current limitations
+-----------------------
+
+These are real behaviours of the current compiler, not bugs in the documentation:
+
+1. **No user function parameters, calls, or recursion.** Only ``main`` runs. Additional functions are emitted but unreachable.
+2. **No general structs or arrays.** ``bitstruct`` packs bits into one integer; it is not a memory layout with fields.
+3. **Native pointer indexing is a byte offset; VM indexing is element-scaled.** In native code, ``ptr<u32> p; p[1]`` is ``base + 1``. The bytecode VM computes ``base + 1 * 4``. Element size controls access width in both; only the native backend uses a byte stride.
+4. **No unary operators** ``-``, ``!``, or ``~``. Use ``0 - x`` for negation and comparisons for logical negation.
+5. **No ``&&`` or ``||``.** Use nested ``if`` or bitwise operators with 0/1 values.
+6. **Signed comparisons, unsigned division.** Comparisons use ``setl``/``setg``; division/modulo use ``div`` (unsigned).
+7. **No casts.** Type names guide width/endian only; values are not converted.
+8. **No character literals, floats, or strings as first-class values.** A string is the address of its bytes.
+9. **No ``break``/``continue``/``for``.**
+10. **No ``else if``.** Use a nested block.
+11. **No module system or globals.**
+12. **Register bindings are physical and unsafe.** The backend does not preserve bound registers across helper calls. Prefer callee-saved registers (``rbx``, ``r12``–``r15``) for values that must survive syscalls.
+13. **Bytecode backend is a subset.** See `11-EVM-BYTECODE.md <11-EVM-BYTECODE.rst>`_.
+
+.. _12-next:
+
+12. Next
+--------
+
+Memory and arenas are the foundation of every non-trivial E// program: `04-MEMORY-AND-ARENAS.md <04-MEMORY-AND-ARENAS.rst>`_.

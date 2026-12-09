@@ -58,7 +58,7 @@ C++ buys power with endless complexity, implicit costs, and manual memory manage
 | Hardware access | Available, but outside the type system | Available with unsafe escape hatches | `@low` is a first-class, explicit mode |
 | Everyday apps | Yes, at full complexity cost | Yes, at ecosystem cost | Yes, with `str`, `vec<T>`, and sessions |
 
-Read the full rationale in [`docs/01-PHILOSOPHY.md`](docs/01-PHILOSOPHY.md).
+Read the full rationale in [`docs/01-PHILOSOPHY.rst`](docs/01-PHILOSOPHY.rst).
 
 ---
 
@@ -128,7 +128,7 @@ $ ./essvm build/vm_test.essb
 | `arm32` | ELF32 @ `0x10000` | PL011 UART0 MMIO | GNU as; `rev` swaps; `arm-none-eabi-*`. |
 | `riscv64` | ELF64 @ `0x80000000` | NS16550 UART MMIO | GNU as; shift/mask swaps; `riscv64-elf-*`. |
 
-`--emit-asm` works for every target even when its cross-assembler is absent. Bytecode (`--emit-bytecode`, `--vm`) ignores `--target`. See [`docs/12-PORTING-GUIDE.md`](docs/12-PORTING-GUIDE.md) for ABI and toolchain details.
+`--emit-asm` works for every target even when its cross-assembler is absent. Bytecode (`--emit-bytecode`, `--vm`) ignores `--target`. See [`docs/12-PORTING-GUIDE.rst`](docs/12-PORTING-GUIDE.rst) for ABI and toolchain details.
 
 ---
 
@@ -152,7 +152,7 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | **Control flow** | `if`/`else`, `while`, comparisons, arithmetic (`+ - * / %`), shifts and bitwise operators (`<< >> & | ^`). |
 | **Syscalls** | `sys_write`, `sys_open`, `sys_read`, `sys_close`, `sys_run`, `argc`, `argv`, `rdtsc`, and TCP: `sys_socket`, `sys_bind`, `sys_listen`, `sys_accept`, `sys_setsockopt`. |
 | **E//VM** | Portable stack-machine bytecode (`.essb`) executed by `essvm`; arenas, indexed memory, strings, `sys_write`, `+`/`-`, and bit packing. |
-| **Self-hosting bootstrap** | `make bootstrap`: the C compiler builds an E//-written stage 1, which emits an independent stage 2 compiler that compiles `hello.ess`. Stage 2 is a string-literal subset compiler, not a full self-host; see [`docs/10-SELF-HOSTING.md`](docs/10-SELF-HOSTING.md). |
+| **Self-hosting bootstrap** | `make bootstrap`: the C compiler builds an E//-written stage 1, which emits an independent stage 2 compiler that compiles `hello.ess`. Stage 2 is a string-literal subset compiler, not a full self-host; see [`docs/10-SELF-HOSTING.rst`](docs/10-SELF-HOSTING.rst). |
 
 ### Verified examples
 
@@ -265,7 +265,7 @@ add rax, r11
 mov rbx, rax
 ```
 
-The full language surface — including the current gaps — is documented in [`docs/03-SYNTAX-AND-TYPES.md`](docs/03-SYNTAX-AND-TYPES.md).
+The full language surface — including the current gaps — is documented in [`docs/03-SYNTAX-AND-TYPES.rst`](docs/03-SYNTAX-AND-TYPES.rst).
 
 ---
 
@@ -333,19 +333,19 @@ Start with the philosophy, then follow the language and internals chapters in or
 
 | Document | Contents |
 | --- | --- |
-| [`docs/README.md`](docs/README.md) | Documentation map and reading paths. |
-| [`docs/01-PHILOSOPHY.md`](docs/01-PHILOSOPHY.md) | Absolute lightweight design as an answer to C++/Rust, zero-GC determinism, explicit hybrid control. |
-| [`docs/02-GETTING-STARTED.md`](docs/02-GETTING-STARTED.md) | Install, build, first program, CLI, tests, troubleshooting. |
-| [`docs/03-SYNTAX-AND-TYPES.md`](docs/03-SYNTAX-AND-TYPES.md) | Grammar, comments, operators, types, statements, builtins, and gaps. |
-| [`docs/04-MEMORY-AND-ARENAS.md`](docs/04-MEMORY-AND-ARENAS.md) | Arena allocation, scope teardown, overflow, and generated assembly. |
-| [`docs/05-OWNERSHIP-SYSTEM.md`](docs/05-OWNERSHIP-SYSTEM.md) | `move`, use-after-move diagnostics, lifetime rules, and limits. |
-| [`docs/06-HARDWARE-AND-BINARY.md`](docs/06-HARDWARE-AND-BINARY.md) | `raw`, `opbin`, `asm`, register binding, bitstructs, exact bytes. |
-| [`docs/07-ENDIANNESS.md`](docs/07-ENDIANNESS.md) | `be_*`/`le_*`, `@endian`, `--endian`, `bswap`, VM behavior. |
-| [`docs/08-SYSCALLS-AND-ABI.md`](docs/08-SYSCALLS-AND-ABI.md) | Process entry, syscall table, helper ABI, `sys_run`, TCP. |
-| [`docs/09-COMPILER-INTERNALS.md`](docs/09-COMPILER-INTERNALS.md) | Pipeline, AST, slots, stack layout, codegen, diagnostics. |
-| [`docs/10-SELF-HOSTING.md`](docs/10-SELF-HOSTING.md) | The bootstrap chain, what stage 2 really is, and its limits. |
-| [`docs/11-EVM-BYTECODE.md`](docs/11-EVM-BYTECODE.md) | `.essb` format, opcode table, VM semantics, supported subset. |
-| [`docs/12-PORTING-GUIDE.md`](docs/12-PORTING-GUIDE.md) | Adding an architecture, OS, or object format. |
+| [`docs/README.rst`](docs/README.rst) | Documentation map and reading paths. |
+| [`docs/01-PHILOSOPHY.rst`](docs/01-PHILOSOPHY.rst) | Absolute lightweight design as an answer to C++/Rust, zero-GC determinism, explicit hybrid control. |
+| [`docs/02-GETTING-STARTED.rst`](docs/02-GETTING-STARTED.rst) | Install, build, first program, CLI, tests, troubleshooting. |
+| [`docs/03-SYNTAX-AND-TYPES.rst`](docs/03-SYNTAX-AND-TYPES.rst) | Grammar, comments, operators, types, statements, builtins, and gaps. |
+| [`docs/04-MEMORY-AND-ARENAS.rst`](docs/04-MEMORY-AND-ARENAS.rst) | Arena allocation, scope teardown, overflow, and generated assembly. |
+| [`docs/05-OWNERSHIP-SYSTEM.rst`](docs/05-OWNERSHIP-SYSTEM.rst) | `move`, use-after-move diagnostics, lifetime rules, and limits. |
+| [`docs/06-HARDWARE-AND-BINARY.rst`](docs/06-HARDWARE-AND-BINARY.rst) | `raw`, `opbin`, `asm`, register binding, bitstructs, exact bytes. |
+| [`docs/07-ENDIANNESS.rst`](docs/07-ENDIANNESS.rst) | `be_*`/`le_*`, `@endian`, `--endian`, `bswap`, VM behavior. |
+| [`docs/08-SYSCALLS-AND-ABI.rst`](docs/08-SYSCALLS-AND-ABI.rst) | Process entry, syscall table, helper ABI, `sys_run`, TCP. |
+| [`docs/09-COMPILER-INTERNALS.rst`](docs/09-COMPILER-INTERNALS.rst) | Pipeline, AST, slots, stack layout, codegen, diagnostics. |
+| [`docs/10-SELF-HOSTING.rst`](docs/10-SELF-HOSTING.rst) | The bootstrap chain, what stage 2 really is, and its limits. |
+| [`docs/11-EVM-BYTECODE.rst`](docs/11-EVM-BYTECODE.rst) | `.essb` format, opcode table, VM semantics, supported subset. |
+| [`docs/12-PORTING-GUIDE.rst`](docs/12-PORTING-GUIDE.rst) | Adding an architecture, OS, or object format. |
 
 ---
 
@@ -369,7 +369,7 @@ These limits are documented with workarounds in the relevant chapters. They are 
 
 ## Security
 
-E// compiles and runs native code and is not a sandbox. See [`SECURITY.md`](SECURITY.md) for the memory-safety model, threat models for untrusted `.ess`/`.essb` input, and private vulnerability reporting.
+E// compiles and runs native code and is not a sandbox. See [`SECURITY.md`](SECURITY.rst) for the memory-safety model, threat models for untrusted `.ess`/`.essb` input, and private vulnerability reporting.
 
 ---
 
