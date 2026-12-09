@@ -1,0 +1,9 @@
+// 512-byte IBM PC boot sector. Build with:
+//   essc --target=x86_16 --boot examples/boot_ibm_pc.ess -o build/boot_ibm_pc.bin
+// The text is written through BIOS int 10h AH=0Eh (teletype). The platform
+// layer pads the image to 510 bytes and appends the 55 AA boot signature.
+
+fn main() -> u64 {
+    sys_write(1, "E// IBM PC Boot!\r\n", 18);
+    ret 0;
+}

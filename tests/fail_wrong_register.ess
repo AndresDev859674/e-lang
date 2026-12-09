@@ -1,0 +1,5 @@
+// An x86-64 register binding must be rejected on a non-x86-64 target.
+fn main() -> u64 {
+    reg rax counter: u64 = 1;
+    ret 0;
+}

@@ -4,7 +4,8 @@
 //
 // The embedded stage2 intentionally remains a small string-emitting subset so
 // it can be bootstrapped without libc; richer language checks and codegen live
-// in the compiler implementation under src/.
+// in the compiler implementation under src/. Stage2 always emits x86-64 Linux
+// ELF; the --target backends are provided by the hosted C compiler.
 fn main() -> u64 {
     let count: u64 = argc();
     if (count != 4) {

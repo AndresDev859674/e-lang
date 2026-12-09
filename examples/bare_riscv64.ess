@@ -1,0 +1,26 @@
+// RISC-V 64 bare metal. sys_write maps to the NS16550 UART at 0x10000000;
+// arenas come from a static .bss bump region. The big-endian store is
+// lowered to a shift/mask byte-reverse loop (RV64 has no rev instruction).
+// Register bindings use RISC-V ABI names such as s2, not x86 names.
+
+fn main() -> u64 {
+    reg s2 counter: u64 = 40;
+    counter = counter + 2;
+
+    arena 4096 {
+        let buf: ptr<u8> = alloc(16);
+        let i: u64 = 0;
+        while (i < 16) {
+            buf[i] = 0;
+            i = i + 1;
+        }
+
+        let wire: ptr<be_u32> = buf;
+        wire[0] = 0x11223344;      // memory bytes: 11 22 33 44
+
+        if (counter == 42) {
+            sys_write(1, "RISC-V bare metal\n", 18);
+        }
+    }
+    ret 0;
+}

@@ -1,4 +1,6 @@
 #include "platform.h"
+#include "platform_internal.h"
+#include "toolchain.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,7 +9,7 @@
 /* Linux x86-64 syscall numbers: write=1, mmap=9, munmap=11, exit_group=60.
  * They live only in this platform layer. */
 
-void platform_emit_program_entry(FILE *out, const char *entry_label)
+void platform_linux_emit_program_entry(FILE *out, const char *entry_label)
 {
     fprintf(out, "section .data\n");
     fprintf(out, "ess_argc: dq 0\n");
@@ -24,14 +26,14 @@ void platform_emit_program_entry(FILE *out, const char *entry_label)
     fprintf(out, "    call ess_exit\n");
 }
 
-void platform_emit_exit_helper(FILE *out)
+void platform_linux_emit_exit_helper(FILE *out)
 {
     fprintf(out, "ess_exit:\n");
     fprintf(out, "    mov rax, 60\n"); /* exit_group */
     fprintf(out, "    syscall\n");
 }
 
-void platform_emit_write_helper(FILE *out)
+void platform_linux_emit_write_helper(FILE *out)
 {
     fprintf(out, "ess_sys_write:\n");
     fprintf(out, "    mov rax, 1\n"); /* write */
@@ -39,7 +41,7 @@ void platform_emit_write_helper(FILE *out)
     fprintf(out, "    ret\n");
 }
 
-void platform_emit_io_helpers(FILE *out)
+void platform_linux_emit_io_helpers(FILE *out)
 {
     /* open(path, flags): mode is always 0644 when O_CREAT is requested. */
     fprintf(out, "ess_sys_open:\n");
@@ -59,7 +61,7 @@ void platform_emit_io_helpers(FILE *out)
     fprintf(out, "    ret\n");
 }
 
-void platform_emit_net_helpers(FILE *out)
+void platform_linux_emit_net_helpers(FILE *out)
 {
     /* Linux x86-64: socket=41, bind=49, listen=50, accept=43.
      * rdi/rsi/rdx carry the arguments, exactly like the C ABI. */
@@ -90,7 +92,7 @@ void platform_emit_net_helpers(FILE *out)
     fprintf(out, "    ret\n");
 }
 
-void platform_emit_process_helpers(FILE *out)
+void platform_linux_emit_process_helpers(FILE *out)
 {
     /* Runs a command through /bin/sh using fork + execve + wait4. All syscall
      * numbers stay in this platform layer. rdi = command, rax = exit status. */
@@ -159,7 +161,7 @@ void platform_emit_process_helpers(FILE *out)
     fprintf(out, "    ret\n");
 }
 
-void platform_emit_arena_helpers(FILE *out)
+void platform_linux_emit_arena_helpers(FILE *out)
 {
     /* mmap(NULL, size, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) */
     fprintf(out, "ess_arena_create:\n");
@@ -405,46 +407,12 @@ void platform_emit_arena_helpers(FILE *out)
     fprintf(out, "    ret\n");
 }
 
-/* Wrap a path in single quotes for /bin/sh. Embedded single quotes become
- * '\'' so a crafted filename cannot terminate the quoted argument and inject
- * shell syntax. */
-static char *shell_quote(const char *text)
+int platform_linux_assemble_and_link(const char *asm_path, const char *obj_path,
+                                     const char *exe_path)
 {
-    size_t i;
-    size_t extra = 0;
-    size_t size;
-    char *out;
-    char *p;
-
-    for (i = 0; text[i] != '\0'; ++i) {
-        extra += text[i] == '\'' ? 4 : 1;
-    }
-    size = extra + 3; /* opening quote, closing quote, NUL */
-    out = (char *)malloc(size);
-    if (out == NULL) {
-        return NULL;
-    }
-    p = out;
-    *p++ = '\'';
-    for (i = 0; text[i] != '\0'; ++i) {
-        if (text[i] == '\'') {
-            memcpy(p, "'\\''", 4);
-            p += 4;
-        } else {
-            *p++ = text[i];
-        }
-    }
-    *p++ = '\'';
-    *p = '\0';
-    return out;
-}
-
-int platform_assemble_and_link(const char *asm_path, const char *obj_path,
-                               const char *exe_path)
-{
-    char *quoted_asm = shell_quote(asm_path);
-    char *quoted_obj = shell_quote(obj_path);
-    char *quoted_exe = shell_quote(exe_path);
+    char *quoted_asm = ess_shell_quote(asm_path);
+    char *quoted_obj = ess_shell_quote(obj_path);
+    char *quoted_exe = ess_shell_quote(exe_path);
     char *command = NULL;
     int needed;
     int status;
@@ -486,3 +454,14 @@ fail:
     free(quoted_exe);
     return 0;
 }
+
+const EssPlatformOps platform_linux_ops = {
+    platform_linux_emit_program_entry,
+    platform_linux_emit_exit_helper,
+    platform_linux_emit_write_helper,
+    platform_linux_emit_io_helpers,
+    platform_linux_emit_net_helpers,
+    platform_linux_emit_process_helpers,
+    platform_linux_emit_arena_helpers,
+    platform_linux_assemble_and_link
+};

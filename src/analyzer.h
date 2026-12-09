@@ -10,4 +10,8 @@
  * @high constructs require @high mode plus an enclosing session. */
 int analyzer_analyze(const Program *program, char *err, size_t err_size);
 
+/* Restricts `reg` bindings to the physical registers of the selected target. */
+void analyzer_set_target(const char *name, const char *const *registers,
+                         size_t count);
+
 #endif /* ESS_ANALYZER_H */

@@ -433,7 +433,7 @@ line 1: parameters are not supported
 line 1: unknown type 'f32'
 line 1: expected expression
 line 1: undeclared 'x'
-line 1: unknown register 'rbp'
+line 1: register 'rbp' is not available on target 'x86_64-linux'
 line 1: bitpack needs 4 values
 line 1: byte out of range
 line 1: duplicate function 'main'
