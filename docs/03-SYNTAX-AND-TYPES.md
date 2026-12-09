@@ -30,14 +30,20 @@ fn main() -> u64 {
 
 ## 2. Comments and whitespace
 
-Only `//` line comments exist:
+Both `//` line comments and C-style `/* ... */` block comments are supported:
 
 ```ess
-// This is a comment.
+/* This comment spans
+   two lines. */
 fn main() -> u64 {
-    ret 0; // So is this.
+    // A line comment lasts to the end of the line.
+    ret 0; /* A block comment can follow code. */
 }
 ```
+
+- A block comment may contain newlines; each newline advances the lexer's line counter, so tokens and diagnostics after the comment keep their real line numbers.
+- Block comments do not nest. The first `*/` closes the comment.
+- An unclosed block comment is rejected at EOF with a one-line diagnostic: `line N: unterminated block comment`, where `N` is the line on which the comment began.
 
 Whitespace (spaces, tabs, newlines, carriage returns) is insignificant except as a token separator.
 
@@ -436,6 +442,7 @@ line 1: undeclared 'x'
 line 1: register 'rbp' is not available on target 'x86_64-linux'
 line 1: bitpack needs 4 values
 line 1: byte out of range
+line 2: unterminated block comment
 line 1: duplicate function 'main'
 line 1: no 'main' function
 ```

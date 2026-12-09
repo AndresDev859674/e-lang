@@ -1,0 +1,111 @@
+/* Everyday algorithms in E//: insertion sort and binary search over a
+ * session-backed vector. The formatting buffer comes from the same Memory
+ * Session, so the whole program has one allocation lifetime and no GC. */
+fn main() -> u64 {
+    session 32768 {
+        @high {
+            let banner: str = "algo" + " " + "sort+search" + "\n";
+            sys_write(1, banner.ptr, banner.len);
+
+            let values: vec<u64> = vec_new();
+            values.push(42);
+            values.push(7);
+            values.push(19);
+            values.push(3);
+            values.push(25);
+            values.push(11);
+            values.push(8);
+
+            let i: u64 = 1;
+            while (i < values.len) {
+                let current: u64 = values[i];
+                let j: u64 = i;
+                let moving: u64 = 1;
+                while (moving == 1) {
+                    if (j > 0) {
+                        if (values[j - 1] > current) {
+                            values[j] = values[j - 1];
+                            j = j - 1;
+                        } else {
+                            moving = 0;
+                        }
+                    } else {
+                        moving = 0;
+                    }
+                }
+                values[j] = current;
+                i = i + 1;
+            }
+
+            let sorted: str = "sorted" + ":";
+            sys_write(1, sorted.ptr, sorted.len);
+
+            let out: ptr<u8> = alloc(128);
+            let olen: u64 = 0;
+            i = 0;
+            while (i < values.len) {
+                if (i > 0) {
+                    out[olen] = 32;
+                    olen = olen + 1;
+                }
+                let t: u64 = values[i];
+                let div: u64 = 1;
+                while (div <= t / 10) {
+                    div = div * 10;
+                }
+                while (div > 0) {
+                    out[olen] = 48 + t / div % 10;
+                    olen = olen + 1;
+                    div = div / 10;
+                }
+                i = i + 1;
+            }
+            out[olen] = 10;
+            olen = olen + 1;
+            sys_write(1, out, olen);
+
+            let target: u64 = 19;
+            let lo: u64 = 0;
+            let hi: u64 = values.len - 1;
+            let found: u64 = 0;
+            while (lo <= hi) {
+                let mid: u64 = (lo + hi) / 2;
+                if (values[mid] == target) {
+                    found = mid + 1; /* zero means not found */
+                    lo = hi + 1;
+                } else {
+                    if (values[mid] < target) {
+                        lo = mid + 1;
+                    } else {
+                        if (mid > 0) {
+                            hi = mid - 1;
+                        } else {
+                            lo = hi + 1;
+                        }
+                    }
+                }
+            }
+
+            if (found > 0) {
+                let label: str = "found 19 at ";
+                sys_write(1, label.ptr, label.len);
+                olen = 0;
+                let t: u64 = found - 1;
+                let div: u64 = 1;
+                while (div <= t / 10) {
+                    div = div * 10;
+                }
+                while (div > 0) {
+                    out[olen] = 48 + t / div % 10;
+                    olen = olen + 1;
+                    div = div / 10;
+                }
+                sys_write(1, out, olen);
+                sys_write(1, "\n", 1);
+            } else {
+                sys_write(1, "not found\n", 11);
+            }
+        }
+    }
+    ret 0;
+}

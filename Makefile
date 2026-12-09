@@ -13,7 +13,8 @@ VM_OBJECTS := $(BUILD_DIR)/essvm.o $(BUILD_DIR)/vm.o \
               $(BUILD_DIR)/bytecode.o $(BUILD_DIR)/common.o
 
 .PHONY: all clean test bootstrap advanced test-advanced test-endian \
-        test-targets test-cross test-x86-16 test-arm32 test-riscv64
+        test-targets test-cross test-x86-16 test-arm32 test-riscv64 \
+        test-apps test-comments
 
 all: $(TARGET) $(VM_TARGET)
 
@@ -95,8 +96,47 @@ test-advanced: advanced test-endian
 	  test "$$(grep -c 'request: ping' $(BUILD_DIR)/net.out)" -eq 2 && \
 	  echo "Advanced test passed: TCP echo, 2 connections, per-connection arena"
 
+# General-purpose user-space applications: strings, vectors, sessions,
+# algorithms, and zero-copy byte pointers in one program each.
+test-apps: $(TARGET)
+	@mkdir -p $(BUILD_DIR)
+	@./$(TARGET) examples/cli_wordcount.ess -o $(BUILD_DIR)/cli_wordcount
+	@out="$$($(BUILD_DIR)/cli_wordcount 'the quick brown fox')" && \
+	  expected="$$(printf 'wordcount v1\nlines=1\nwords=4\nchars=19\nlongest=5')" && \
+	  test "$$out" = "$$expected" && \
+	  echo "App test passed: cli_wordcount (str + vec + session)"
+	@if $(BUILD_DIR)/cli_wordcount > $(BUILD_DIR)/wc_usage.txt 2>&1; then \
+	  echo "wordcount accepted a missing argument"; exit 1; \
+	fi && grep -q 'usage: wordcount' $(BUILD_DIR)/wc_usage.txt && \
+	  echo "App test passed: cli_wordcount usage path"
+	@./$(TARGET) examples/kv_config_parser.ess -o $(BUILD_DIR)/kv_config_parser
+	@out="$$($(BUILD_DIR)/kv_config_parser)" && \
+	  expected="$$(printf 'kv-config: zero-copy\nhost=localhost\nport=8080\nmode=fast')" && \
+	  test "$$out" = "$$expected" && \
+	  echo "App test passed: kv_config_parser (@high + @low zero-copy)"
+	@./$(TARGET) examples/algo_sort_search.ess -o $(BUILD_DIR)/algo_sort_search
+	@out="$$($(BUILD_DIR)/algo_sort_search)" && \
+	  expected="$$(printf 'algo sort+search\nsorted:3 7 8 11 19 25 42\nfound 19 at 4')" && \
+	  test "$$out" = "$$expected" && \
+	  echo "App test passed: algo_sort_search (sort + binary search)"
+
+# Lexer checks for C-style block comments.
+test-comments: $(TARGET)
+	@mkdir -p $(BUILD_DIR)
+	@if ./$(TARGET) tests/fail_unclosed_comment.ess \
+	  -o $(BUILD_DIR)/bad_comment > $(BUILD_DIR)/unclosed_comment.err 2>&1; then \
+	  echo "unclosed block comment was not rejected"; exit 1; \
+	fi && test "$$(wc -l < $(BUILD_DIR)/unclosed_comment.err)" -eq 1 && \
+	  grep -q "line 2: unterminated block comment" $(BUILD_DIR)/unclosed_comment.err && \
+	  echo "Lexer check passed: unterminated block comment rejected (one line)"
+	@if ./$(TARGET) tests/fail_comment_line.ess \
+	  -o $(BUILD_DIR)/bad_comment_line > $(BUILD_DIR)/comment_line.err 2>&1; then \
+	  echo "line after block comment was not diagnosed"; exit 1; \
+	fi && grep -q "line 6: undeclared 'ghost'" $(BUILD_DIR)/comment_line.err && \
+	  echo "Lexer check passed: line numbers tracked across block comments"
+
 # Core language + bootstrap checks.
-test: $(TARGET) $(VM_TARGET) bootstrap
+test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments
 	@mkdir -p $(BUILD_DIR)
 	@./$(TARGET) examples/hello.ess -o $(BUILD_DIR)/hello && \
 	  output="$$($(BUILD_DIR)/hello)" && \

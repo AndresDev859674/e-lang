@@ -28,7 +28,7 @@ If you are new to E//, read the chapters in order. If you are looking for someth
 
 | Chapter | Level | Key topics |
 | --- | --- | --- |
-| [`01-PHILOSOPHY.md`](01-PHILOSOPHY.md) | Concept | Zero bloat, IBM PC-class targets, anti-Cargo pragmatism, deterministic memory. |
+| [`01-PHILOSOPHY.md`](01-PHILOSOPHY.md) | Concept | General-purpose hybrid design, zero bloat, bare-metal control, anti-Cargo pragmatism. |
 | [`02-GETTING-STARTED.md`](02-GETTING-STARTED.md) | Beginner | Dependencies, `make`, CLI, first program, test targets. |
 | [`03-SYNTAX-AND-TYPES.md`](03-SYNTAX-AND-TYPES.md) | Reference | Grammar, precedence, types, statements, expressions, builtins, limitations. |
 | [`04-MEMORY-AND-ARENAS.md`](04-MEMORY-AND-ARENAS.md) | Core | `arena`, `alloc`, mmap/munmap, nesting, overflow, generated assembly. |

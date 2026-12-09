@@ -1,0 +1,64 @@
+/* A key/value configuration reader.
+ *
+ * The @low pass walks the text as raw bytes and records zero-copy slices, so
+ * no key or value is ever copied out of the input. The @high pass inside the
+ * same Memory Session stores those slices in a vector and formats the output
+ * with dynamic strings. */
+fn main() -> u64 {
+    session 32768 {
+        let text: ptr<u8> = "host=localhost\nport=8080\nmode=fast\n";
+        let slots: ptr<u64> = alloc(128); /* four u64 words per entry, 8-byte stride */
+        let count: u64 = 0;
+
+        @low {
+            let i: u64 = 0;
+            let line_start: u64 = 0;
+            let eq: u64 = 0;
+            while (text[i] != 0) {
+                if (text[i] == 61) { /* '=' */
+                    eq = i;
+                }
+                if (text[i] == 10) { /* '\n' */
+                    if (eq > line_start) {
+                        let base: u64 = count * 32;
+                        slots[base] = line_start;
+                        slots[base + 8] = eq - line_start;
+                        slots[base + 16] = eq + 1;
+                        slots[base + 24] = i - eq - 1;
+                        count = count + 1;
+                    }
+                    line_start = i + 1;
+                    eq = 0;
+                }
+                i = i + 1;
+            }
+        }
+
+        @high {
+            let banner: str = "kv-config" + ":" + " zero-copy\n";
+            sys_write(1, banner.ptr, banner.len);
+
+            let fields: vec<u64> = vec_new();
+            let j: u64 = 0;
+            while (j < count) {
+                let base: u64 = j * 32;
+                fields.push(slots[base]);
+                fields.push(slots[base + 8]);
+                fields.push(slots[base + 16]);
+                fields.push(slots[base + 24]);
+                j = j + 1;
+            }
+
+            j = 0;
+            while (j < count) {
+                let k: u64 = j * 4;
+                sys_write(1, text + fields[k], fields[k + 1]);
+                sys_write(1, "=", 1);
+                sys_write(1, text + fields[k + 2], fields[k + 3]);
+                sys_write(1, "\n", 1);
+                j = j + 1;
+            }
+        }
+    }
+    ret 0;
+}

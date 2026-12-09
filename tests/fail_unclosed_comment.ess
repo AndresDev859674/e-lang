@@ -1,0 +1,4 @@
+fn main() -> u64 {
+    /* this block comment never closes
+    ret 0;
+}

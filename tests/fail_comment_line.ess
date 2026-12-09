@@ -1,0 +1,7 @@
+/* A block comment that spans
+   several lines and ends
+   right here. */
+fn main() -> u64 {
+    let value: u64 = 1;
+    ret ghost;
+}

@@ -1,14 +1,23 @@
 # 01 — Philosophy
 
-E// is a systems language for people who want the machine to stay visible.
+E// is a universal, general-purpose programming language for people who want the machine to stay visible—and a direct answer to C++, Rust, and the bloat of modern programming languages.
 
-It is not a general-purpose application language with a systems mode. It is a small language built around a small toolchain, with a memory model that can be explained on one page and output that can be read without a decompiler. The file extension is `.ess`.
+It is for everyday software—CLI tools, backend services, parsers, algorithms, games, and user-space apps—and for kernels, drivers, and boot sectors. The two worlds share one language: `@high` sessions give ordinary programs strings and vectors, while `@low` keeps raw registers, bit-exact layouts, exact opcodes, and byte order available as a permanent pillar rather than an escape hatch. E// refuses to trade compile speed, simplicity, or hardware transparency for convenience. It is a small language built around a small toolchain, with a memory model that can be explained on one page and output that can be read without a decompiler. The file extension is `.ess`.
 
-## 1. IBM PC-class efficiency
+## 1. Absolute lightweight design: an answer to C++ and Rust
 
-The original design target is an IBM PC class of efficiency: a compiler that is fast, tiny, and works in a memory budget measured in hundreds of kilobytes, not gigabytes.
+Modern languages ask users to pay for complexity they did not choose. C++ offers power wrapped in endless rules, implicit costs, header and template machinery, and manual memory management that leaks by default. Rust removes some of those hazards with a heavyweight borrow checker, lifetime annotations, and a Cargo-centered ecosystem, but the compiler, build system, and cognitive tax are themselves a kind of bloat.
 
-That target produces concrete constraints:
+E// is built on the opposite bet: **absolute lightweight design and zero bloat**.
+
+- **Millisecond compilation.** A tiny strict-C99 toolchain lexes, parses, analyzes, and emits assembly in milliseconds, without a whole-program solver or an optimization pipeline that hides memory traffic.
+- **Zero-GC deterministic memory safety.** Arenas, Memory Sessions, and simple explicit ownership replace both C++'s manual `new`/`delete` and Rust's borrow inference. There is no garbage collector, no reference counting, and no lifetime inference.
+- **Explicit hybrid control.** `@low` gives cycle-accurate hardware access; `@high` gives modern ergonomics. Both live in one language with no invisible barriers between them.
+- **No heavyweight ecosystem.** One command compiles a program: no manifests, no dependency resolver, no build graph.
+
+Running on constrained hardware such as a 16-bit IBM PC with 640KB RAM is one concrete demonstration of how little weight the toolchain carries—not the definition of the language. The same pipeline builds a word-count CLI, a config parser, a sort/search program, and a boot sector.
+
+That design choice produces concrete constraints:
 
 - **Single-pass style compilation.** Lexing, parsing, analysis, and code generation are separate simple stages over an in-memory AST. There is no optimization pipeline, no intermediate representation graph, and no whole-program solver.
 - **Textual output.** The native backend writes NASM assembly. `nasm` assembles it, `ld` links it. You can inspect the entire program between compilation and execution.
@@ -17,7 +26,7 @@ That target produces concrete constraints:
 
   | Artifact | Size |
   | --- | --- |
-  | `essc` | 105,200 bytes |
+  | `essc` (all six backends) | ~240,000 bytes |
   | `essvm` | 25,800 bytes |
   | self-hosted stage 2 | 11,920 bytes |
   | `hello` native binary | 9,744 bytes |
@@ -27,9 +36,9 @@ That target produces concrete constraints:
 
 These numbers are measurements, not slogans. They will vary with the host, but they explain the shape of the design: every stage is small enough to keep in your head.
 
-## 2. Zero bloat, including zero hidden control flow
+## 2. Zero bloat and deterministic memory safety
 
-A language can be small in syntax and still be enormous in behaviour. E// tries to avoid that by making the runtime explicit:
+A language can be small in syntax and still be enormous in behaviour. C++ hides cost behind constructors, templates, and implicit conversions; Rust hides it behind borrow inference and monomorphized generics. E// avoids both by making the runtime explicit:
 
 ```ess
 fn main() -> u64 {
@@ -41,7 +50,7 @@ fn main() -> u64 {
 }
 ```
 
-There is no garbage collector deciding when to pause, no finalizer, and no hidden reference count. An arena is a region. `alloc` bumps an offset. The closing brace calls `ess_arena_destroy`, which invokes `munmap`. If the bump would exceed the region, the generated code jumps to `ess_arena_overflow`, which exits with status 1.
+There is no garbage collector deciding when to pause, no finalizer, no hidden reference count, and no borrow checker analyzing aliases. An arena is a region. `alloc` bumps an offset. The closing brace calls `ess_arena_destroy`, which invokes `munmap`. If the bump would exceed the region, the generated code jumps to `ess_arena_overflow`, which exits with status 1. That is deterministic memory safety with a cost model a programmer can read directly from the generated assembly.
 
 The same philosophy applies to expressions. The code generator does not silently introduce runtime helpers for arithmetic. A two-operand add becomes:
 
@@ -85,7 +94,7 @@ $ ./essc examples/fail_scope.ess -o build/fail_scope
 essc: examples/fail_scope.ess: line 6: arena pointer 'p' out of scope
 ```
 
-This is the anti-Cargo stance: the compiler is a tool, not a supervisor. It should not turn a valid systems program into a negotiation. Trust the programmer with the machine; enforce the invariants the language actually promises.
+This is the anti-Cargo stance: the compiler is a tool, not a supervisor. A borrow checker and a package manager solve real problems, but they also turn writing a small program into a negotiation with the toolchain. E// trusts the programmer with the machine and enforces only the invariants the language actually promises. The result is a compiler that starts instantly, builds in milliseconds, and never inserts a hidden runtime barrier between you and the code.
 
 ## 4. Memory is deterministic by construction
 
@@ -97,13 +106,13 @@ E// has three storage classes, and all three are visible:
 | Register binding | lexical scope | no stack slot; the physical register is reused |
 | Arena region | lexical arena scope | `munmap(base, capacity)` at scope exit |
 
-A pointer allocated from an arena is tracked by the analyzer with the arena's identity. Once the arena scope closes, the name is marked expired and any later reference is an error. This is not a full lifetime type system; it is a direct check for the most common escape.
+A pointer allocated from an arena is tracked by the analyzer with the arena's identity. Once the arena scope closes, the name is marked expired and any later reference is an error. This is not a full lifetime type system; it is a direct check for the most common escape—the same class of bug C++ leaves to discipline and Rust attacks with inference. E// chooses an explicit, inspectable rule instead of either.
 
 `move` is deliberately narrow. It marks a symbol moved and rejects later references. It does not attempt alias analysis, borrow inference, or copy elision. `send_buffer` is the ownership sink used by the tests; it emits no machine code. The goal is to make ownership transfer explicit where the programmer writes it, not to infer an ownership graph.
 
 ## 5. Hardware is part of the language
 
-Most languages treat byte order, exact instruction bytes, and registers as library or compiler details. E// exposes them:
+Most general-purpose languages treat byte order, exact instruction bytes, and registers as library or compiler details, available only by leaving the language. E// exposes them through its `@low` half, so explicit hybrid control is part of the design rather than an add-on:
 
 ```ess
 @endian(big)
@@ -135,21 +144,22 @@ fn hardware_ops() -> u64 {
 
 Bit order is defined: in a big-endian bitstruct, the first field occupies the most significant bits; in a little-endian bitstruct, it occupies the least significant bits. Padding fields are zero-filled. Packing is pure integer shifting and masking, visible in the generated assembly.
 
-The example above is illustrative: `cli` and `hlt` are privileged instructions and will fault in a normal user-space process. The runnable hardware example in this repository is `examples/hw_test.ess`, which uses safe instructions and verifies exact output bytes.
+The example above is illustrative: `cli` and `hlt` are privileged instructions and will fault in a normal user-space process. The runnable hardware example in this repository is `examples/hw_test.ess`, which uses safe instructions and verifies exact output bytes. None of these facilities is mandatory: `examples/cli_wordcount.ess`, `examples/kv_config_parser.ess`, and `examples/algo_sort_search.ess` are ordinary applications built from strings, vectors, sessions, and byte pointers.
 
 This closeness has a cost: the programmer is responsible for address validity, pointer arithmetic, calling conventions inside `asm`, and register conflicts. E// does not pretend otherwise. The next chapter sets up the toolchain; the language reference states the rules explicitly.
 
 ## 6. Portability without a portable runtime
 
-The compiler is split so that the language and the x86-64 backend never hard-code an operating system:
+The compiler is split so that the language front end never hard-codes an operating system or an instruction set:
 
-- `codegen_x86_64.c` emits instructions and calls named helpers.
-- `platform.h` declares the helper emitters and the assemble/link hook.
-- `platform_linux.c` owns Linux syscall numbers, `_start`, `mmap`, sockets, and process creation.
+- `src/codegen_*.c` emits NASM or GNU-as instructions and calls named helpers.
+- `src/target.c` maps `--target` to a backend, register table, and byte order.
+- `src/platform.h` declares the helper emitters and the assemble/link hook; `src/platform.c` dispatches to the selected layer.
+- `platform_linux.c` owns Linux syscall numbers, `_start`, `mmap`, sockets, and process creation; the freestanding, x86-16, ARM32, and RISC-V layers own their own firmware interfaces.
 
-A freestanding or Windows platform layer can implement the same hooks without touching the parser or analyzer. The E//VM takes a different route: it interprets a compact bytecode with a fixed slot file and its own arena bookkeeping, so programs that fit the bytecode subset can run without native code generation.
+A new platform layer can implement the same hooks without touching the parser or analyzer. The E//VM takes a different route: it interprets a compact bytecode with a fixed slot file and its own arena bookkeeping, so programs that fit the bytecode subset can run without native code generation.
 
-This is “portable” in the honest sense: the language core is portable, the native backend is currently x86-64, and the VM is the escape hatch for a smaller, portable subset.
+This is “portable” in the honest sense: the language core is target-independent, six native backends cover x86-64/32/16, ARM32, and RISC-V, and the VM is the escape hatch for a smaller, portable subset. The everyday applications in `examples/` run on the default Linux backend; the bare-metal examples run on the freestanding and embedded targets.
 
 ## 7. What E// refuses to become
 
@@ -167,4 +177,4 @@ Those are reasonable features for other languages. Adding them here would violat
 
 ## 8. The contract
 
-In one paragraph: E// gives you explicit memory regions, explicit ownership transfer, explicit byte order, explicit instruction bytes, and a toolchain small enough to audit. In exchange, it expects you to know what a pointer is, to keep track of your arenas, and to read the assembly when it matters. That is the trade. The rest of this documentation is the detail behind it.
+In one paragraph: E// is a universal, general-purpose language built as a direct answer to C++ and Rust-era bloat. It gives everyday programs explicit memory regions, explicit ownership transfer, explicit byte order, explicit instruction bytes, and a toolchain small enough to audit. It compiles in milliseconds, frees memory deterministically without GC or a borrow checker, and never hides a barrier between `@high` ergonomics and `@low` hardware control. In exchange, it expects you to know what a pointer is, to keep track of your arenas, and to read the assembly when it matters. That is the trade. The rest of this documentation is the detail behind it.

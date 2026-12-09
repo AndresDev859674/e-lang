@@ -4,7 +4,7 @@
 
 # E// (`.ess`)
 
-**A small, brutally direct systems programming language that compiles to x86, ARM, and RISC-V assembly — no runtime, no libc, no build system, no ceremony.**
+**My answer to C++ and Rust is their lightness, despite also being a hybrid programming language, and their absolute speed. No dependencies, no libc, and no runtime :)**
 
 <p align="center">
   <img src="https://shields.io/badge/release-0.2.0-46B884?style=flat&labelColor=111111"></a>
@@ -16,7 +16,9 @@
 > [!NOTE]
 > This programming language is still VERY EARLY and not as advanced as C, so don't expect it to take us that long to reach version 1.0.
 
-E// is built around a single idea: a systems programmer should be able to see, and control, exactly what the machine does. Source compiles to target-specific assembly (NASM or GNU as), the assembler and linker produce an ELF or flat binary, and the program talks to the kernel, firmware, or UART directly. There is no garbage collector, no hidden allocator, and no C runtime in the output.
+E// is a direct response to C++'s endless complexity, hidden costs, and manual memory leaks, and to Rust's heavyweight borrow checker and Cargo ecosystem. It keeps the good parts—modern ergonomics, memory safety, portability—without the bloat: a tiny C99 compiler finishes in milliseconds, Arenas and Memory Sessions free memory deterministically with no GC and no borrow inference, and `@low`/`@high` make the boundary between hardware control and everyday convenience explicit.
+
+The programmer should be able to see, and control, exactly what the machine does—whether the program is a word-count CLI, a config parser, a sorting algorithm, a game, a kernel, or a boot sector. `@high` sessions give everyday code dynamic strings and vectors; `@low` keeps registers, raw opcodes, bit-exact structs, and hardware byte order available without an escape hatch. Source compiles to target-specific assembly (NASM or GNU as), the assembler and linker produce an ELF or flat binary, and the program talks to the kernel, firmware, or UART directly. There is no garbage collector, no hidden allocator, and no C runtime in the output.
 
 ```ess
 fn main() -> u64 {
@@ -35,15 +37,26 @@ Hello World!
 
 ---
 
-## Why E// exists
+## Why E// exists — zero bloat as an answer to C++ and Rust
 
-E// targets the IBM PC class of efficiency: a tiny, fast, single-pass toolchain that stays understandable and fits comfortably on constrained hardware. The design constraints are deliberate:
+C++ buys power with endless complexity, implicit costs, and manual memory management that leaks by default. Rust removes whole classes of bugs with a borrow checker and a Cargo ecosystem, but the compiler, build graph, and cognitive tax become their own kind of weight. E// takes a different path: **absolute lightweight design and zero bloat**, without giving up modern ergonomics or low-level control.
 
-- **Zero bloat.** The multi-target C99 compiler is about 240 KB; the bytecode VM stays about 26 KB. Programs link no libc.
-- **Zero GC and zero hidden allocation.** Memory comes from arenas, is owned explicitly, and is released deterministically at scope exit.
-- **No heavy build system.** One command compiles a program: `essc input.ess -o output`.
-- **Hardware is first-class.** Raw bytes, inline NASM, explicit register binding, bit-exact structs, and native byte-order swaps are language features.
+- **Absolute lightweight speed.** A tiny strict-C99 compiler parses, analyzes, and emits assembly in milliseconds. The multi-target compiler is about 240 KB; the bytecode VM stays about 26 KB. Programs link no libc.
+- **Zero-GC deterministic memory safety.** Memory comes from Arenas and Memory Sessions, is owned explicitly with `move`, and is released at scope exit—no borrow checker, no reference counting, no tracing collector, no hidden allocation.
+- **Explicit hybrid control.** `@low` gives cycle-accurate hardware access; `@high` gives `str`, `vec<T>`, `if`/`while`, and sessions. Both live in one universal language with no invisible barriers.
+- **General-purpose by default.** CLI tools, services, parsers, algorithms, games, and user-space apps are first-class programs here, not an afterthought to OS development.
+- **No heavy build system.** One command compiles a program: `essc input.ess -o output`. No manifests, no dependency resolver, no build graph.
+- **Hardware is first-class.** Raw bytes, inline NASM, explicit register binding, bit-exact structs, and native byte-order swaps remain language features.
 - **Pragmatic diagnostics.** The compiler does not nag about unused variables, widening, or raw addresses. It only stops on real memory-safety violations such as use-after-move or escaping arena pointers.
+- **Constrained hardware is a proof point, not the label.** The toolchain also fits a 16-bit IBM PC with 640KB RAM, which simply shows how little weight the design carries.
+
+| Concern | C++ | Rust | E// |
+| --- | --- | --- | --- |
+| Build experience | Headers, templates, link complexity | Cargo workspace, resolver, long compile times | One command, milliseconds, no manifests |
+| Memory safety | Manual `new`/`delete`, leaks by default | Borrow checker + lifetime annotations | Arenas + Sessions + explicit `move`, no GC |
+| Runtime cost | Hidden constructors/destructors | Hidden monomorphization and checks | No runtime, no libc, visible instructions |
+| Hardware access | Available, but outside the type system | Available with unsafe escape hatches | `@low` is a first-class, explicit mode |
+| Everyday apps | Yes, at full complexity cost | Yes, at ecosystem cost | Yes, with `str`, `vec<T>`, and sessions |
 
 Read the full rationale in [`docs/01-PHILOSOPHY.md`](docs/01-PHILOSOPHY.md).
 
@@ -62,7 +75,8 @@ Read the full rationale in [`docs/01-PHILOSOPHY.md`](docs/01-PHILOSOPHY.md).
 
 ```console
 $ make            # builds ./essc and ./essvm
-$ make test       # language, memory, ownership, hardware, VM, bootstrap
+$ make test       # language, apps, comments, memory, ownership, hardware, VM, bootstrap
+$ make test-apps      # general-purpose CLI, config parser, sort/search apps
 $ make test-advanced  # advanced: ELF reader, endianness, benchmark, TCP echo
 $ make test-cross     # all --target backends, boot sector, ARM/RISC-V UART
 ```
@@ -120,7 +134,7 @@ $ ./essvm build/vm_test.essb
 
 ## Verified feature matrix
 
-Everything below is exercised by `make test` and `make test-advanced` in this repository.
+Everything below is exercised by `make test`, `make test-apps`, and `make test-advanced` in this repository.
 
 | Area | What works today |
 | --- | --- |
@@ -131,6 +145,8 @@ Everything below is exercised by `make test` and `make test-advanced` in this re
 | **Bit-exact layouts** | `bitstruct` with arbitrary field widths and `pad: N;` zero padding, packed with `bitpack(...)`. |
 | **Hardware** | `raw { 0b…, 0x… }` emits exact bytes; `opbin` emits known opcodes; `asm { "..." }` emits verbatim NASM. |
 | **Registers** | `reg rax name: u64 = value;` binds a variable to a physical register; the accepted names follow the selected `--target` (`r0`/`s2` on ARM/RISC-V, `ax`/`si` on x86-16). |
+| **General-purpose apps** | `str`, `vec<T>`, sessions, `if`/`while`, and zero-copy byte pointers in real CLI/parser/algorithm examples (`make test-apps`). |
+| **Comments** | `//` line comments and C-style `/* ... */` block comments with accurate line tracking and an EOF diagnostic. |
 | **Targets** | Six native backends selected by `--target`; x86-16 boot sectors, ARM/RISC-V bare-metal UART output, and freestanding arenas are verified by `make test-cross`. |
 | **Endianness** | Explicit `be_*`/`le_*` types, `@endian(big|little)` bitstructs, and `--endian=big` producing `rol`/`bswap` at storage boundaries. |
 | **Control flow** | `if`/`else`, `while`, comparisons, arithmetic (`+ - * / %`), shifts and bitwise operators (`<< >> & | ^`). |
@@ -155,6 +171,9 @@ Everything below is exercised by `make test` and `make test-advanced` in this re
 | `examples/net_echo.ess` | TCP echo, per-connection arena | echoes `E// echo` |
 | `examples/fail_move.ess` | rejected use-after-move | one-line diagnostic |
 | `examples/fail_scope.ess` | rejected arena escape | one-line diagnostic |
+| `examples/cli_wordcount.ess` | CLI text stats with `str`, `vec<T>`, session | `wordcount v1`, `lines=1`, `words=4`, `chars=19`, `longest=5` |
+| `examples/kv_config_parser.ess` | `@high` formatting + `@low` zero-copy slices | `kv-config: zero-copy` and three `key=value` lines |
+| `examples/algo_sort_search.ess` | insertion sort + binary search with a vector | `sorted:3 7 8 11 19 25 42`, `found 19 at 4` |
 | `examples/boot_ibm_pc.ess` | x86-16 boot sector, BIOS text | 512 bytes, `55 AA` signature |
 | `examples/bare_arm32.ess` | ARM32 UART + static arena + `rev16` | `ARM32 bare metal` under QEMU |
 | `examples/bare_riscv64.ess` | RISC-V UART + arena + byte-reverse loop | `RISC-V bare metal` under QEMU |
@@ -183,14 +202,31 @@ $ ./build/elf_reader build/hello
 ELF magic: 7f 45 4c 46
 class: ELF64
 entry: 0x0000000000401000
+
+$ ./build/cli_wordcount 'the quick brown fox'
+wordcount v1
+lines=1
+words=4
+chars=19
+longest=5
+
+$ ./build/algo_sort_search
+algo sort+search
+sorted:3 7 8 11 19 25 42
+found 19 at 4
 ```
+
+### Everyday software, bare-metal soul
+
+The same language that produces a 512-byte boot sector also builds practical user-space programs—quickly, because there is no heavy toolchain in the way. `cli_wordcount.ess` keeps word lengths in a `vec<u64>` and composes output with `str`; `kv_config_parser.ess` scans raw bytes with `@low` pointers and prints zero-copy slices while `@high` code handles formatting; `algo_sort_search.ess` implements insertion sort and binary search over a session-backed vector. All three share one model: a Memory Session owns the allocations and frees them at scope exit, with no GC, no borrow checker, and no hidden runtime. Hardware features are opt-in, never a barrier to writing ordinary software.
 
 ---
 
 ## Language at a glance
 
 ```ess
-// A bit-exact network header, big-endian on the wire.
+/* A bit-exact network header, big-endian on the wire.
+   Block comments and // line comments both work here. */
 @endian(big)
 bitstruct NetHeader {
     src_port: u16;
@@ -278,7 +314,7 @@ The commonly quoted “~14 ms” and “12 KB self-hosted compiler” are theref
 │   ├── platform_riscv64.c   # NS16550 UART + linker setup
 │   └── main.c               # CLI and pipeline
 ├── src_ess/essc.ess         # self-hosted bootstrap compiler written in E//
-├── examples/                # positive, negative, hardware, network examples
+├── examples/                # apps, hardware, network, and negative examples
 ├── tests/                   # negative tests and the TCP test client
 ├── docs/                    # the knowledge base
 ├── Makefile
@@ -298,9 +334,9 @@ Start with the philosophy, then follow the language and internals chapters in or
 | Document | Contents |
 | --- | --- |
 | [`docs/README.md`](docs/README.md) | Documentation map and reading paths. |
-| [`docs/01-PHILOSOPHY.md`](docs/01-PHILOSOPHY.md) | Zero-bloat design, IBM PC-class targets, and the anti-Cargo stance. |
+| [`docs/01-PHILOSOPHY.md`](docs/01-PHILOSOPHY.md) | Absolute lightweight design as an answer to C++/Rust, zero-GC determinism, explicit hybrid control. |
 | [`docs/02-GETTING-STARTED.md`](docs/02-GETTING-STARTED.md) | Install, build, first program, CLI, tests, troubleshooting. |
-| [`docs/03-SYNTAX-AND-TYPES.md`](docs/03-SYNTAX-AND-TYPES.md) | Complete grammar, operators, types, statements, builtins, and gaps. |
+| [`docs/03-SYNTAX-AND-TYPES.md`](docs/03-SYNTAX-AND-TYPES.md) | Grammar, comments, operators, types, statements, builtins, and gaps. |
 | [`docs/04-MEMORY-AND-ARENAS.md`](docs/04-MEMORY-AND-ARENAS.md) | Arena allocation, scope teardown, overflow, and generated assembly. |
 | [`docs/05-OWNERSHIP-SYSTEM.md`](docs/05-OWNERSHIP-SYSTEM.md) | `move`, use-after-move diagnostics, lifetime rules, and limits. |
 | [`docs/06-HARDWARE-AND-BINARY.md`](docs/06-HARDWARE-AND-BINARY.md) | `raw`, `opbin`, `asm`, register binding, bitstructs, exact bytes. |
@@ -325,7 +361,7 @@ Honesty is part of the design. The current implementation is intentionally small
 - Comparisons are signed (`setl`/`setg`), while division is unsigned (`div`).
 - Scalar `be_*`/`le_*` slot swaps are native-only; the VM applies byte order for typed pointer loads/stores.
 - The bytecode backend supports straight-line code only: no `if`/`while`, no `* / %` or shifts, and no file or socket builtins.
-- There is no borrow checker. `move` and arena expiry are enforced; plain pointer copies are not tracked.
+- There is no borrow checker or lifetime inference by design. `move` and arena expiry are enforced; plain pointer copies are not tracked. Safety comes from deterministic regions and explicit ownership, not compiler analysis.
 
 These limits are documented with workarounds in the relevant chapters. They are the current edge of the implementation, not a promise of the final language.
 

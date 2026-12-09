@@ -1,0 +1,98 @@
+/* A small command-line text statistics tool.
+ *
+ * Counts lines, words and characters in the first argument. @high provides
+ * dynamic strings and a vector of word lengths; the input itself stays a
+ * zero-copy byte pointer, and every allocation is released by the session. */
+fn main() -> u64 {
+    if (argc() < 2) {
+        sys_write(2, "usage: wordcount <text>\n", 24);
+        ret 1;
+    }
+
+    session 65536 {
+        @high {
+            let banner: str = "wordcount" + " " + "v1" + "\n";
+            sys_write(1, banner.ptr, banner.len);
+
+            let text: ptr<u8> = argv(1);
+            let digits: ptr<u8> = "0123456789";
+            let lengths: vec<u64> = vec_new();
+
+            let chars: u64 = 0;
+            let lines: u64 = 0;
+            let words: u64 = 0;
+            let running: u64 = 0;
+            let inword: u64 = 0;
+            let i: u64 = 0;
+
+            while (text[i] != 0) {
+                let byte: u64 = text[i];
+                chars = chars + 1;
+                if (byte == 10) {
+                    lines = lines + 1;
+                }
+                if ((byte == 32) | (byte == 9) | (byte == 10) | (byte == 13)) {
+                    if (inword == 1) {
+                        lengths.push(running);
+                        words = words + 1;
+                        running = 0;
+                        inword = 0;
+                    }
+                } else {
+                    running = running + 1;
+                    inword = 1;
+                }
+                i = i + 1;
+            }
+            if (inword == 1) {
+                lengths.push(running);
+                words = words + 1;
+            }
+            if ((chars > 0) & (text[chars - 1] != 10)) {
+                lines = lines + 1;
+            }
+
+            let longest: u64 = 0;
+            let k: u64 = 0;
+            while (k < lengths.len) {
+                if (lengths[k] > longest) {
+                    longest = lengths[k];
+                }
+                k = k + 1;
+            }
+
+            let label: str = "lines=";
+            sys_write(1, label.ptr, label.len);
+            let value: u64 = lines;
+            if (value >= 100) { sys_write(1, digits + value / 100 % 10, 1); }
+            if (value >= 10) { sys_write(1, digits + value / 10 % 10, 1); }
+            sys_write(1, digits + value % 10, 1);
+            sys_write(1, "\n", 1);
+
+            label = "words=";
+            sys_write(1, label.ptr, label.len);
+            value = words;
+            if (value >= 100) { sys_write(1, digits + value / 100 % 10, 1); }
+            if (value >= 10) { sys_write(1, digits + value / 10 % 10, 1); }
+            sys_write(1, digits + value % 10, 1);
+            sys_write(1, "\n", 1);
+
+            label = "chars=";
+            sys_write(1, label.ptr, label.len);
+            value = chars;
+            if (value >= 100) { sys_write(1, digits + value / 100 % 10, 1); }
+            if (value >= 10) { sys_write(1, digits + value / 10 % 10, 1); }
+            sys_write(1, digits + value % 10, 1);
+            sys_write(1, "\n", 1);
+
+            label = "longest=";
+            sys_write(1, label.ptr, label.len);
+            value = longest;
+            if (value >= 100) { sys_write(1, digits + value / 100 % 10, 1); }
+            if (value >= 10) { sys_write(1, digits + value / 10 % 10, 1); }
+            sys_write(1, digits + value % 10, 1);
+            sys_write(1, "\n", 1);
+        }
+    }
+    ret 0;
+}
