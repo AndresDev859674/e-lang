@@ -7,7 +7,7 @@
 **My answer to C++ and Rust is their lightness, despite also being a hybrid programming language, and their absolute speed. No dependencies, no libc, and no runtime :)**
 
 <p align="center">
-  <img src="https://shields.io/badge/release-0.2.0-46B884?style=flat&labelColor=111111"></a>
+  <img src="https://shields.io/badge/release-0.3.0-46B884?style=flat&labelColor=111111"></a>
   <a href="LICENSE"><img alt="License: GPL v3" src="https://shields.io/badge/license-GPL%20v3-46B884?style=flat&labelColor=111111"></a>
 </p>
 
@@ -45,7 +45,7 @@ C++ buys power with endless complexity, implicit costs, and manual memory manage
 - **Zero-GC deterministic memory safety.** Memory comes from Arenas and Memory Sessions, is owned explicitly with `move`, and is released at scope exit—no borrow checker, no reference counting, no tracing collector, no hidden allocation.
 - **Explicit hybrid control.** `@low` gives cycle-accurate hardware access; `@high` gives `str`, `vec<T>`, `if`/`while`, and sessions. Both live in one universal language with no invisible barriers.
 - **General-purpose by default.** CLI tools, services, parsers, algorithms, games, and user-space apps are first-class programs here, not an afterthought to OS development.
-- **No heavy build system.** One command compiles a program: `essc input.ess -o output`. No manifests, no dependency resolver, no build graph.
+- **No heavy build system.** One command compiles a program: `essc input.ess -o output`. No manifests, no dependency resolver, no build graph. Direct source inclusion with `use "path/file.ess";` attaches your own `.ess` libraries; paths resolve relative to the current file, then the working directory; circular includes are rejected and each file is included once.
 - **Hardware is first-class.** Raw bytes, inline NASM, explicit register binding, bit-exact structs, and native byte-order swaps remain language features.
 - **Pragmatic diagnostics.** The compiler does not nag about unused variables, widening, or raw addresses. It only stops on real memory-safety violations such as use-after-move or escaping arena pointers.
 - **Constrained hardware is a proof point, not the label.** The toolchain also fits a 16-bit IBM PC with 640KB RAM, which simply shows how little weight the design carries.
@@ -67,8 +67,9 @@ Read the full rationale in [`docs/01-PHILOSOPHY.rst`](docs/01-PHILOSOPHY.rst).
 ### Requirements
 
 - A POSIX-like host with `gcc` (strict C99), `nasm`, and `ld`
-- Optional cross-toolchains for other targets: `arm-none-eabi-as`/`ld`, `riscv64-elf-as`/`ld` (or `riscv64-linux-gnu-*`)
-- Optional `qemu-system-arm`, `qemu-system-riscv64`, and `qemu-system-i386` for cross-target runtime checks
+- Windows hosts: MSYS2/MinGW (`_WIN32`, incl. `_WIN64`), `nasm`, `ld`, and `kernel32.dll`; 32-bit hosts default to `win32`, 64-bit hosts default to `win64`
+- Optional cross-toolchains for other targets: `arm-none-eabi-as`/`ld`, `riscv64-elf-as`/`ld` (or `riscv64-linux-gnu-*`), `mips-linux-gnu-*`, `mips64-linux-gnuabi64-*`, `powerpc-linux-gnu-*`, `powerpc64-linux-gnu-*`, MinGW `i686-w64-mingw32-*` / `x86_64-w64-mingw32-*`
+- Optional `qemu-system-arm`, `qemu-system-riscv64`, `qemu-system-i386`, `qemu-mips`, `qemu-mips64`, `qemu-ppc`, `qemu-ppc64`, and Wine for cross-target runtime checks
 - Python 3 only for the optional TCP integration test
 
 ### Build
@@ -127,6 +128,21 @@ $ ./essvm build/vm_test.essb
 | `x86_16` | Flat binary | BIOS `int 10h` teletype; `int 20h`/halt exit | 16-bit values, `.COM` or boot sector. |
 | `arm32` | ELF32 @ `0x10000` | PL011 UART0 MMIO | GNU as; `rev` swaps; `arm-none-eabi-*`. |
 | `riscv64` | ELF64 @ `0x80000000` | NS16550 UART MMIO | GNU as; shift/mask swaps; `riscv64-elf-*`. |
+| `win32` | PE32 `.exe` | Windows `kernel32.dll` (`GetStdHandle`, `WriteFile`, `VirtualAlloc`, `VirtualFree`, `ExitProcess`, ...); stdcall | NASM `-f win32` + `ld -m i386pe`; `_main`; `_Name@N`. On Windows, `_WIN32` + 32-bit hosts default here. |
+| `win64` | PE32+ `.exe` | Windows `kernel32.dll`; Microsoft x64 ABI (RCX/RDX/R8/R9, 32-byte shadow, 16-byte alignment) | NASM `-f win64` + `ld -m i386pep`. On Windows, `_WIN32` + `_WIN64` hosts default here. |
+| `mips32` | ELF32 big-endian Linux | Linux MIPS32 syscalls (`syscall`, `$v0`, `$a0`-`$a3`); `nop` delay slots | GNU MIPS as/ld; `mips32`; `reg` names `v0`, `a0`, `t0`, `s0`, `ra`, ...; `le_*`/`be_*` swaps. |
+| `mips64` | ELF64 big-endian Linux | Linux MIPS64 syscalls (`syscall`, `$v0`, `$a0`-`$a3`); `nop` delay slots | GNU MIPS as/ld; `mips64`; target-aware 32/64-bit ops. |
+| `ppc32` | ELF32 big-endian Linux | Linux PowerPC syscalls (`sc`, `r0`, `r3`-`r10`, `lr`); big-endian default | GNU PowerPC as/ld; `ppc32`; `reg` names `r0`, `r1`, `r3`, `r4`, ...; `le_*` byte swaps. |
+| `ppc64` | ELF64 big-endian Linux | Linux PowerPC syscalls (`sc`, `r0`, `r3`-`r10`, `lr`); big-endian default | GNU PowerPC as/ld; `ppc64`; `ld`/`std`, `mflr`/`mtlr`. |
+
+```console
+$ ./essc --target=win32 examples/hello.ess -o build/hello32.exe
+$ ./essc --target=win64 examples/hello.ess -o build/hello64.exe
+$ ./essc --target=mips32 examples/bare_mips32.ess -o build/bare_mips32
+$ ./essc --target=mips64 examples/hello.ess -o build/hello_mips64
+$ ./essc --target=ppc32 examples/bare_ppc32.ess -o build/bare_ppc32
+$ ./essc --target=ppc64 examples/hello.ess -o build/hello_ppc64
+```
 
 `--emit-asm` works for every target even when its cross-assembler is absent. Bytecode (`--emit-bytecode`, `--vm`) ignores `--target`. See [`docs/12-PORTING-GUIDE.rst`](docs/12-PORTING-GUIDE.rst) for ABI and toolchain details.
 
@@ -147,8 +163,9 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | **Registers** | `reg rax name: u64 = value;` binds a variable to a physical register; the accepted names follow the selected `--target` (`r0`/`s2` on ARM/RISC-V, `ax`/`si` on x86-16). |
 | **General-purpose apps** | `str`, `vec<T>`, sessions, `if`/`while`, and zero-copy byte pointers in real CLI/parser/algorithm examples (`make test-apps`). |
 | **Comments** | `//` line comments and C-style `/* ... */` block comments with accurate line tracking and an EOF diagnostic. |
-| **Targets** | Six native backends selected by `--target`; x86-16 boot sectors, ARM/RISC-V bare-metal UART output, and freestanding arenas are verified by `make test-cross`. |
-| **Endianness** | Explicit `be_*`/`le_*` types, `@endian(big|little)` bitstructs, and `--endian=big` producing `rol`/`bswap` at storage boundaries. |
+| **Inclusion** | `use "path/file.ess";` top-level source inclusion; relative + working-directory resolution, duplicate suppression, circular-include rejection. |
+| **Targets** | Native backends selected by `--target`: x86-64 Linux/freestanding, x86-32, x86-16, ARM32, RISC-V64, Windows `win32`/`win64`, MIPS32/64, PowerPC32/64; `make test-cross`. |
+| **Endianness** | Explicit `be_*`/`le_*` types, `@endian(big|little)` bitstructs, `--endian=big`, little-endian targets, and big-endian MIPS/PowerPC targets with automatic `le_*`/`be_*` conversion. |
 | **Control flow** | `if`/`else`, `while`, comparisons, arithmetic (`+ - * / %`), shifts and bitwise operators (`<< >> & | ^`). |
 | **Syscalls** | `sys_write`, `sys_open`, `sys_read`, `sys_close`, `sys_run`, `argc`, `argv`, `rdtsc`, and TCP: `sys_socket`, `sys_bind`, `sys_listen`, `sys_accept`, `sys_setsockopt`. |
 | **E//VM** | Portable stack-machine bytecode (`.essb`) executed by `essvm`; arenas, indexed memory, strings, `sys_write`, `+`/`-`, and bit packing. |
@@ -177,6 +194,10 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | `examples/boot_ibm_pc.ess` | x86-16 boot sector, BIOS text | 512 bytes, `55 AA` signature |
 | `examples/bare_arm32.ess` | ARM32 UART + static arena + `rev16` | `ARM32 bare metal` under QEMU |
 | `examples/bare_riscv64.ess` | RISC-V UART + arena + byte-reverse loop | `RISC-V bare metal` under QEMU |
+| `examples/bare_mips32.ess` | MIPS32 `asm`, register binding, `le_u16` on big-endian | bytes `34 12` on MIPS32 |
+| `examples/bare_ppc32.ess` | PowerPC `asm`, register binding, `le_u16` on big-endian | bytes `34 12` on PPC32 |
+| `examples/use_test.ess` | `use "..."` source inclusion + shared `bitstruct` | `use ok` |
+| `examples/use_lib.ess` | included `.ess` library | attached by `use_test.ess` |
 
 Concrete outputs:
 
@@ -225,6 +246,8 @@ The same language that produces a 512-byte boot sector also builds practical use
 ## Language at a glance
 
 ```ess
+use "my_lib.ess";            /* attach your own .ess library */
+
 /* A bit-exact network header, big-endian on the wire.
    Block comments and // line comments both work here. */
 @endian(big)
@@ -278,7 +301,7 @@ Measured on the development machine with the current tree (`make all` first, the
 | `essc examples/hello.ess -o …` (full compile + NASM + LD) | **~12.6–13.3 ms** |
 | Same command, frontend only (`--emit-bytecode`) | **~1.0–1.5 ms** |
 | `essc examples/endian_test.ess` (full) | **~28–33 ms** |
-| `essc` binary (all six backends linked) | **~240,000 bytes** |
+| `essc` binary (all backends linked) | **~240,000 bytes** |
 | `essvm` binary | **25,800 bytes** |
 | Self-hosted stage 2 binary | **11,920 bytes** |
 | `hello` native binary | **9,744 bytes** |
@@ -301,6 +324,8 @@ The commonly quoted “~14 ms” and “12 KB self-hosted compiler” are theref
 │   ├── codegen_x86_16.c     # 16-bit real-mode flat-binary backend
 │   ├── codegen_arm32.c      # ARMv7 GNU-as backend
 │   ├── codegen_riscv64.c    # RISC-V 64 GNU-as backend
+│   ├── codegen_mips.c       # MIPS32 + MIPS64 GNU-as backend
+│   ├── codegen_ppc.c        # PowerPC32 + PowerPC64 GNU-as backend
 │   ├── codegen_bytecode.c   # portable bytecode backend
 │   ├── bytecode.c           # .essb reader/writer
 │   ├── vm.c                 # E//VM interpreter
@@ -312,6 +337,10 @@ The commonly quoted “~14 ms” and “12 KB self-hosted compiler” are theref
 │   ├── platform_x86_16.c    # BIOS teletype + flat binary layout
 │   ├── platform_arm32.c     # PL011 UART + linker setup
 │   ├── platform_riscv64.c   # NS16550 UART + linker setup
+│   ├── platform_win32.c     # Windows PE32 kernel32 (stdcall)
+│   ├── platform_win64.c     # Windows PE64 kernel32 (Microsoft x64)
+│   ├── platform_mips.c      # Linux MIPS32 + MIPS64
+│   ├── platform_ppc.c       # Linux PowerPC32 + PowerPC64
 │   └── main.c               # CLI and pipeline
 ├── src_ess/essc.ess         # self-hosted bootstrap compiler written in E//
 ├── examples/                # apps, hardware, network, and negative examples

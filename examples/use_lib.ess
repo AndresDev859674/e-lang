@@ -1,0 +1,5 @@
+/* Shared library attached with `use`. */
+bitstruct Flags {
+    low: u4;
+    high: u4;
+}

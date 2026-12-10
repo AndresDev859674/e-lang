@@ -22,6 +22,24 @@ void platform_set_target(EssTargetId target)
     case ESS_TARGET_RISCV64:
         active_ops = &platform_riscv64_ops;
         break;
+    case ESS_TARGET_WIN32:
+        active_ops = &platform_win32_ops;
+        break;
+    case ESS_TARGET_WIN64:
+        active_ops = &platform_win64_ops;
+        break;
+    case ESS_TARGET_MIPS32:
+        active_ops = &platform_mips32_ops;
+        break;
+    case ESS_TARGET_MIPS64:
+        active_ops = &platform_mips64_ops;
+        break;
+    case ESS_TARGET_PPC32:
+        active_ops = &platform_ppc32_ops;
+        break;
+    case ESS_TARGET_PPC64:
+        active_ops = &platform_ppc64_ops;
+        break;
     case ESS_TARGET_X86_64_LINUX:
     default:
         active_ops = &platform_linux_ops;
@@ -68,4 +86,20 @@ int platform_assemble_and_link(const char *asm_path, const char *obj_path,
                                const char *exe_path)
 {
     return active_ops->assemble_and_link(asm_path, obj_path, exe_path);
+}
+
+/* Host default when --target is not given. Windows hosts (_WIN32, incl.
+ * MSYS2 MinGW) produce native PE executables; POSIX hosts keep x86-64
+ * Linux. 32-bit Windows hosts select win32. */
+const char *platform_default_target_name(void)
+{
+#ifdef _WIN32
+# ifdef _WIN64
+    return "win64";
+# else
+    return "win32";
+# endif
+#else
+    return "x86_64-linux";
+#endif
 }

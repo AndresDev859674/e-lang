@@ -1,0 +1,8 @@
+use "use_lib.ess";
+
+fn main() -> u64 {
+    let packed: u8 = bitpack(Flags, 1, 2);
+    let msg: ptr<u8> = "use ok\n";
+    sys_write(1, msg, 7);
+    ret packed - packed;
+}

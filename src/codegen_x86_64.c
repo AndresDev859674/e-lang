@@ -6,6 +6,7 @@
 #include <string.h>
 
 static unsigned long label_counter = 0;
+static int ms_abi = 0;          /* Microsoft x64 calling convention (win64) */
 
 #define MAX_SESSION_NESTING 64
 
@@ -101,9 +102,17 @@ static void emit_arena_ctx(FILE *out, size_t base_slot, size_t used_slot,
 static void emit_session_destroy(FILE *out, size_t base_slot,
                                  long long capacity)
 {
-    fprintf(out, "    mov rdi, [rbp-%zu]\n", slot_offset(base_slot));
-    fprintf(out, "    mov rsi, %lld\n", capacity);
-    fprintf(out, "    call ess_arena_destroy\n");
+    if (ms_abi) {
+        fprintf(out, "    mov rcx, [rbp-%zu]\n", slot_offset(base_slot));
+        fprintf(out, "    mov rdx, %lld\n", capacity);
+        fprintf(out, "    sub rsp, 32\n");
+        fprintf(out, "    call ess_arena_destroy\n");
+        fprintf(out, "    add rsp, 32\n");
+    } else {
+        fprintf(out, "    mov rdi, [rbp-%zu]\n", slot_offset(base_slot));
+        fprintf(out, "    mov rsi, %lld\n", capacity);
+        fprintf(out, "    call ess_arena_destroy\n");
+    }
 }
 
 /* Release every session opened inside the current function on an early ret. */
@@ -123,6 +132,42 @@ static void emit_session_cleanup_all(FILE *out)
 
 static void emit_expr(FILE *out, const Expr *expr, const char *reg);
 static void emit_str_operand(FILE *out, const Expr *expr);
+
+/* Microsoft x64 call sequence: 32-byte shadow space, stack args above it,
+ * 16-byte alignment, RCX/RDX/R8/R9 for the first four integer arguments.
+ * All argument values are evaluated in order into a reserved call frame. */
+static void emit_ms_call(FILE *out, Expr *const *args, size_t arg_count,
+                         const char *helper)
+{
+    static const char *const regs[4] = { "rcx", "rdx", "r8", "r9" };
+    size_t extra = arg_count > 4 ? arg_count - 4 : 0;
+    size_t frame_size = 32 + extra * 8;
+    size_t i;
+
+    frame_size = (frame_size + 15) & ~(size_t)15;
+
+    fprintf(out, "    sub rsp, %zu\n", frame_size);
+    for (i = 0; i < arg_count; ++i) {
+        size_t offset;
+        emit_expr(out, args[i], "rax");
+        if (i < 4) {
+            offset = i * 8;             /* temporaries in shadow space */
+        } else {
+            offset = 32 + (i - 4) * 8;  /* stack args above shadow */
+        }
+        fprintf(out, "    mov [rsp + %zu], rax\n", offset);
+    }
+    for (i = 0; i < arg_count && i < 4; ++i) {
+        fprintf(out, "    mov %s, [rsp + %zu]\n", regs[i], i * 8);
+    }
+    fprintf(out, "    call %s\n", helper);
+    fprintf(out, "    add rsp, %zu\n", frame_size);
+}
+
+void codegen_x86_64_set_ms_abi(int enable)
+{
+    ms_abi = enable ? 1 : 0;
+}
 
 /* Load an indexed base into reg. A register-bound base is pushed first so that
  * evaluating the index cannot clobber it. */
@@ -357,46 +402,82 @@ static void emit_expr(FILE *out, const Expr *expr, const char *reg)
             fprintf(out, "    mov rax, [rel ess_argv]\n");
             fprintf(out, "    mov rax, [rax + rdx*8]\n");
         } else if (strcmp(expr->name, "sys_open") == 0) {
-            emit_expr(out, expr->args[0], "rdi");
-            emit_expr(out, expr->args[1], "rsi");
-            fprintf(out, "    call ess_sys_open\n");
+            if (ms_abi) {
+                emit_ms_call(out, expr->args, expr->arg_count, "ess_sys_open");
+            } else {
+                emit_expr(out, expr->args[0], "rdi");
+                emit_expr(out, expr->args[1], "rsi");
+                fprintf(out, "    call ess_sys_open\n");
+            }
         } else if (strcmp(expr->name, "sys_read") == 0) {
-            emit_expr(out, expr->args[0], "rdi");
-            emit_expr(out, expr->args[1], "rsi");
-            emit_expr(out, expr->args[2], "rdx");
-            fprintf(out, "    call ess_sys_read\n");
+            if (ms_abi) {
+                emit_ms_call(out, expr->args, expr->arg_count, "ess_sys_read");
+            } else {
+                emit_expr(out, expr->args[0], "rdi");
+                emit_expr(out, expr->args[1], "rsi");
+                emit_expr(out, expr->args[2], "rdx");
+                fprintf(out, "    call ess_sys_read\n");
+            }
         } else if (strcmp(expr->name, "sys_run") == 0) {
-            emit_expr(out, expr->args[0], "rdi");
-            fprintf(out, "    call ess_sys_run\n");
+            if (ms_abi) {
+                emit_ms_call(out, expr->args, expr->arg_count, "ess_sys_run");
+            } else {
+                emit_expr(out, expr->args[0], "rdi");
+                fprintf(out, "    call ess_sys_run\n");
+            }
         } else if (strcmp(expr->name, "sys_close") == 0) {
-            emit_expr(out, expr->args[0], "rdi");
-            fprintf(out, "    call ess_sys_close\n");
+            if (ms_abi) {
+                emit_ms_call(out, expr->args, expr->arg_count, "ess_sys_close");
+            } else {
+                emit_expr(out, expr->args[0], "rdi");
+                fprintf(out, "    call ess_sys_close\n");
+            }
         } else if (strcmp(expr->name, "sys_socket") == 0) {
-            emit_expr(out, expr->args[0], "rdi");
-            emit_expr(out, expr->args[1], "rsi");
-            emit_expr(out, expr->args[2], "rdx");
-            fprintf(out, "    call ess_sys_socket\n");
+            if (ms_abi) {
+                emit_ms_call(out, expr->args, expr->arg_count, "ess_sys_socket");
+            } else {
+                emit_expr(out, expr->args[0], "rdi");
+                emit_expr(out, expr->args[1], "rsi");
+                emit_expr(out, expr->args[2], "rdx");
+                fprintf(out, "    call ess_sys_socket\n");
+            }
         } else if (strcmp(expr->name, "sys_bind") == 0) {
-            emit_expr(out, expr->args[0], "rdi");
-            emit_expr(out, expr->args[1], "rsi");
-            emit_expr(out, expr->args[2], "rdx");
-            fprintf(out, "    call ess_sys_bind\n");
+            if (ms_abi) {
+                emit_ms_call(out, expr->args, expr->arg_count, "ess_sys_bind");
+            } else {
+                emit_expr(out, expr->args[0], "rdi");
+                emit_expr(out, expr->args[1], "rsi");
+                emit_expr(out, expr->args[2], "rdx");
+                fprintf(out, "    call ess_sys_bind\n");
+            }
         } else if (strcmp(expr->name, "sys_listen") == 0) {
-            emit_expr(out, expr->args[0], "rdi");
-            emit_expr(out, expr->args[1], "rsi");
-            fprintf(out, "    call ess_sys_listen\n");
+            if (ms_abi) {
+                emit_ms_call(out, expr->args, expr->arg_count, "ess_sys_listen");
+            } else {
+                emit_expr(out, expr->args[0], "rdi");
+                emit_expr(out, expr->args[1], "rsi");
+                fprintf(out, "    call ess_sys_listen\n");
+            }
         } else if (strcmp(expr->name, "sys_accept") == 0) {
-            emit_expr(out, expr->args[0], "rdi");
-            emit_expr(out, expr->args[1], "rsi");
-            emit_expr(out, expr->args[2], "rdx");
-            fprintf(out, "    call ess_sys_accept\n");
+            if (ms_abi) {
+                emit_ms_call(out, expr->args, expr->arg_count, "ess_sys_accept");
+            } else {
+                emit_expr(out, expr->args[0], "rdi");
+                emit_expr(out, expr->args[1], "rsi");
+                emit_expr(out, expr->args[2], "rdx");
+                fprintf(out, "    call ess_sys_accept\n");
+            }
         } else if (strcmp(expr->name, "sys_setsockopt") == 0) {
-            emit_expr(out, expr->args[0], "rdi");
-            emit_expr(out, expr->args[1], "rsi");
-            emit_expr(out, expr->args[2], "rdx");
-            emit_expr(out, expr->args[3], "r10");
-            emit_expr(out, expr->args[4], "r8");
-            fprintf(out, "    call ess_sys_setsockopt\n");
+            if (ms_abi) {
+                emit_ms_call(out, expr->args, expr->arg_count, "ess_sys_setsockopt");
+            } else {
+                emit_expr(out, expr->args[0], "rdi");
+                emit_expr(out, expr->args[1], "rsi");
+                emit_expr(out, expr->args[2], "rdx");
+                emit_expr(out, expr->args[3], "r10");
+                emit_expr(out, expr->args[4], "r8");
+                fprintf(out, "    call ess_sys_setsockopt\n");
+            }
         } else if (strcmp(expr->name, "rdtsc") == 0) {
             fprintf(out, "    rdtsc\n");
             fprintf(out, "    shl rdx, 32\n");
@@ -595,10 +676,21 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
         else if (strcmp(stmt->name, "sys_read") == 0) helper = "ess_sys_read";
         else if (strcmp(stmt->name, "sys_close") == 0) helper = "ess_sys_close";
         else if (strcmp(stmt->name, "sys_run") == 0) helper = "ess_sys_run";
-        for (i = 0; i < stmt->arg_count && i < 3; ++i) {
-            emit_expr(out, &stmt->args[i], arg_regs[i]);
+        if (ms_abi) {
+            Expr *argv[8];
+            size_t n = stmt->arg_count;
+            size_t a;
+            if (n > 8) n = 8;
+            for (a = 0; a < n; ++a) {
+                argv[a] = &stmt->args[a];
+            }
+            emit_ms_call(out, argv, stmt->arg_count, helper);
+        } else {
+            for (i = 0; i < stmt->arg_count && i < 3; ++i) {
+                emit_expr(out, &stmt->args[i], arg_regs[i]);
+            }
+            fprintf(out, "    call %s\n", helper);
         }
-        fprintf(out, "    call %s\n", helper);
         break;
     }
 
@@ -635,8 +727,15 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
 
     case STMT_SESSION:
         fprintf(out, "    sub rsp, %zu\n", stmt->stack_bytes);
-        fprintf(out, "    mov rdi, %lld\n", stmt->capacity);
-        fprintf(out, "    call ess_arena_create\n");
+        if (ms_abi) {
+            fprintf(out, "    mov rcx, %lld\n", stmt->capacity);
+            fprintf(out, "    sub rsp, 32\n");
+            fprintf(out, "    call ess_arena_create\n");
+            fprintf(out, "    add rsp, 32\n");
+        } else {
+            fprintf(out, "    mov rdi, %lld\n", stmt->capacity);
+            fprintf(out, "    call ess_arena_create\n");
+        }
         fprintf(out, "    mov [rbp-%zu], rax\n", slot_offset(stmt->base_slot));
         fprintf(out, "    mov qword [rbp-%zu], 0\n", slot_offset(stmt->used_slot));
         if (session_runtime_depth < MAX_SESSION_NESTING) {
@@ -660,17 +759,32 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
 
     case STMT_ARENA:
         fprintf(out, "    sub rsp, %zu\n", stmt->stack_bytes);
-        fprintf(out, "    mov rdi, %lld\n", stmt->capacity);
-        fprintf(out, "    call ess_arena_create\n");
+        if (ms_abi) {
+            fprintf(out, "    mov rcx, %lld\n", stmt->capacity);
+            fprintf(out, "    sub rsp, 32\n");
+            fprintf(out, "    call ess_arena_create\n");
+            fprintf(out, "    add rsp, 32\n");
+        } else {
+            fprintf(out, "    mov rdi, %lld\n", stmt->capacity);
+            fprintf(out, "    call ess_arena_create\n");
+        }
         fprintf(out, "    mov [rbp-%zu], rax\n", slot_offset(stmt->base_slot));
         fprintf(out, "    mov qword [rbp-%zu], 0\n", slot_offset(stmt->used_slot));
         for (i = 0; i < stmt->body_count; ++i) {
             emit_stmt(out, &stmt->body[i]);
         }
         /* Automatic cleanup injected immediately before the arena scope ends. */
-        fprintf(out, "    mov rdi, [rbp-%zu]\n", slot_offset(stmt->base_slot));
-        fprintf(out, "    mov rsi, %lld\n", stmt->capacity);
-        fprintf(out, "    call ess_arena_destroy\n");
+        if (ms_abi) {
+            fprintf(out, "    mov rcx, [rbp-%zu]\n", slot_offset(stmt->base_slot));
+            fprintf(out, "    mov rdx, %lld\n", stmt->capacity);
+            fprintf(out, "    sub rsp, 32\n");
+            fprintf(out, "    call ess_arena_destroy\n");
+            fprintf(out, "    add rsp, 32\n");
+        } else {
+            fprintf(out, "    mov rdi, [rbp-%zu]\n", slot_offset(stmt->base_slot));
+            fprintf(out, "    mov rsi, %lld\n", stmt->capacity);
+            fprintf(out, "    call ess_arena_destroy\n");
+        }
         fprintf(out, "    mov qword [rbp-%zu], 0\n", slot_offset(stmt->base_slot));
         fprintf(out, "    mov qword [rbp-%zu], 0\n", slot_offset(stmt->used_slot));
         fprintf(out, "    add rsp, %zu\n", stmt->stack_bytes);

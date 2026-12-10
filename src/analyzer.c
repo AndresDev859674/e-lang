@@ -101,6 +101,16 @@ void analyzer_set_target(const char *name, const char *const *registers,
     }
 }
 
+static int reg_name_equal(const char *a, const char *b)
+{
+    return a != NULL && b != NULL && strcmp(a, b) == 0;
+}
+
+/* `reg` bindings are validated against the physical register table installed
+ * for the selected target. x86 targets use rax/r0-style names; MIPS targets
+ * use $-less names such as v0, a0, t0, s0; PowerPC targets use r0/r1/r3..
+ * Register tables for win32/win64, mips32/mips64, ppc32/ppc64 come from
+ * target.c. */
 static int is_register(const char *name)
 {
     size_t i;
@@ -108,7 +118,7 @@ static int is_register(const char *name)
         return 0;
     }
     for (i = 0; i < target_reg_count; ++i) {
-        if (strcmp(name, target_regs[i]) == 0) {
+        if (reg_name_equal(name, target_regs[i])) {
             return 1;
         }
     }

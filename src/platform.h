@@ -25,6 +25,10 @@ typedef struct {
 /* Selects the platform layer before code generation. */
 void platform_set_target(EssTargetId target);
 
+/* Default --target name for this host: win32/win64 on _WIN32 (MSYS2/MinGW),
+ * x86_64-linux elsewhere. */
+const char *platform_default_target_name(void);
+
 /* Process entry point: calls entry_label and exits with its return value. */
 void platform_emit_program_entry(FILE *out, const char *entry_label);
 

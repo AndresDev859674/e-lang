@@ -174,6 +174,10 @@ void ast_free_program(Program *program)
     }
     free(program->functions);
     for (i = 0; i < program->bitstruct_count; ++i) {
+        size_t f;
+        for (f = 0; f < program->bitstructs[i].field_count; ++f) {
+            free(program->bitstructs[i].fields[f].name);
+        }
         free(program->bitstructs[i].name);
         free(program->bitstructs[i].fields);
     }

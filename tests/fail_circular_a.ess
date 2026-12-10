@@ -1,0 +1,6 @@
+// Negative test: circular include A -> B -> A must be rejected.
+use "fail_circular_b.ess";
+
+fn main() -> u64 {
+    ret 0;
+}
