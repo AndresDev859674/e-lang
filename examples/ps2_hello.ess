@@ -1,0 +1,32 @@
+// Sony PlayStation 2 Emotion Engine (MIPS64 little-endian) verification program.
+// Exercises MIPS register bindings, static arena allocation, big-endian wire
+// swap on a little-endian target, and Q16.16 fixed-point math from lib/math/.
+
+use "lib/math/fixed.ess";
+use "lib/math/proof.ess";
+
+fn main() -> u64 {
+    reg s0 frame_counter: u64 = 0;
+    frame_counter = frame_counter + 1;
+
+    let angle: u64 = 102944; // pi / 2 in Q16.16
+    let s: u64 = q16_sin(angle);
+    axiom_bounds(s, 65530, 65542);
+
+    let len: u64 = vec2_len_q16(q16_from_int(3), q16_from_int(4));
+    assert_eq(len, q16_from_int(5));
+
+    arena 4096 {
+        let packet: ptr<be_u32> = alloc(16);
+        packet[0] = 0x50533200; // "PS2\0" in big-endian byte order
+        let raw_bytes: ptr<u8> = packet;
+        assert_eq(raw_bytes[0], 0x50);
+        assert_eq(raw_bytes[1], 0x53);
+        assert_eq(raw_bytes[2], 0x32);
+    }
+
+    if (frame_counter == 1) {
+        sys_write(1, "PS2 EE ready\n", 13);
+    }
+    ret 0;
+}

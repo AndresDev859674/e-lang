@@ -2,6 +2,8 @@
 #include "ast.h"
 #include "bytecode.h"
 #include "codegen_bytecode.h"
+#include "codegen_mips.h"
+#include "codegen_ppc.h"
 #include "codegen_x86_64.h"
 #include "common.h"
 #include "lexer.h"
@@ -19,7 +21,7 @@ static void usage(FILE *stream)
 {
     fprintf(stream,
             "usage: essc <input.ess> [-o output] "
-            "[--target=x86_64-linux|x86_64-freestanding|x86_32|x86_16|arm32|riscv64] "
+            "[--target=x86_64-linux|x86_64-freestanding|x86_32|x86_16|arm32|riscv64|win32|win64|mips32|mips64|ppc32|ppc64] "
             "[--endian=little|big] [--org=addr] [--boot] "
             "[--emit-asm | --emit-bytecode | --vm]\n");
 }
@@ -84,8 +86,9 @@ int main(int argc, char **argv)
     int keep_asm = 0;
     int emit_bytecode = 0;
     int vm_mode = 0;
+    int endian_explicit = 0;
     int default_endian = ENDIAN_LITTLE;
-    const char *target_name = "x86_64-linux";
+    const char *target_name = platform_default_target_name();
     const EssTarget *target;
     unsigned load_origin = 0;
     int boot_sector = 0;
@@ -132,8 +135,10 @@ int main(int argc, char **argv)
             load_origin = (unsigned)value;
         } else if (strcmp(argv[i], "--endian=little") == 0) {
             default_endian = ENDIAN_LITTLE;
+            endian_explicit = 1;
         } else if (strcmp(argv[i], "--endian=big") == 0) {
             default_endian = ENDIAN_BIG;
+            endian_explicit = 1;
         } else if (strcmp(argv[i], "--endian") == 0) {
             if (++i >= argc) {
                 fprintf(stderr, "essc: --endian needs 'little' or 'big'\n");
@@ -147,6 +152,7 @@ int main(int argc, char **argv)
                 fprintf(stderr, "essc: unknown endian '%s'\n", argv[i]);
                 return 1;
             }
+            endian_explicit = 1;
         } else if (strcmp(argv[i], "-o") == 0) {
             if (++i >= argc) {
                 usage(stderr);
@@ -180,11 +186,17 @@ int main(int argc, char **argv)
         fprintf(stderr, "essc: unknown target '%s'\n", target_name);
         return 1;
     }
+    if (!endian_explicit) {
+        default_endian = target->little_endian ? ENDIAN_LITTLE : ENDIAN_BIG;
+    }
     if (load_origin == 0) {
         load_origin = boot_sector ? 0x7C00u : 0x100u;
     }
     platform_x86_16_set_config(load_origin, boot_sector);
     platform_set_target(target->id);
+    codegen_x86_64_set_ms_abi(target->id == ESS_TARGET_WIN64);
+    codegen_mips_set_little_endian(target->little_endian);
+    codegen_ppc_set_little_endian(target->little_endian);
     analyzer_set_target(target->name, target->registers, target->register_count);
 
     output = output_option != NULL
@@ -193,6 +205,18 @@ int main(int argc, char **argv)
     if (output == NULL) {
         fprintf(stderr, "essc: cannot derive an output name from '%s'\n", input);
         return 1;
+    }
+    if (!emit_bytecode && !vm_mode &&
+        (target->id == ESS_TARGET_WIN32 || target->id == ESS_TARGET_WIN64)) {
+        size_t out_len = strlen(output);
+        int has_exe = out_len >= 4 && strcmp(output + out_len - 4, ".exe") == 0;
+        if (!has_exe) {
+            char *with_exe = (char *)ess_malloc(out_len + 5);
+            memcpy(with_exe, output, out_len);
+            memcpy(with_exe + out_len, ".exe", 5);
+            free(output);
+            output = with_exe;
+        }
     }
 
     source = read_source(input, &source_length);
@@ -206,7 +230,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "essc: %s: %s\n", input, err);
         goto fail;
     }
-    if (!parser_parse(tokens.items, tokens.count, &program, err, sizeof(err))) {
+    if (!parser_parse_file(tokens.items, tokens.count, input, &program,
+                           err, sizeof(err))) {
         fprintf(stderr, "essc: %s: %s\n", input, err);
         goto fail;
     }

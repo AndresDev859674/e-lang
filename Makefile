@@ -14,7 +14,7 @@ VM_OBJECTS := $(BUILD_DIR)/essvm.o $(BUILD_DIR)/vm.o \
 
 .PHONY: all clean test bootstrap advanced test-advanced test-endian \
         test-targets test-cross test-x86-16 test-arm32 test-riscv64 \
-        test-apps test-comments
+        test-apps test-comments test-use test-mips-ppc test-win32 test-win64 test-mips-ppc-asm
 
 all: $(TARGET) $(VM_TARGET)
 
@@ -120,6 +120,19 @@ test-apps: $(TARGET)
 	  test "$$out" = "$$expected" && \
 	  echo "App test passed: algo_sort_search (sort + binary search)"
 
+# Direct file inclusion: `use "path/file.ess";` + circular rejection.
+test-use: $(TARGET)
+	@mkdir -p $(BUILD_DIR)
+	@./$(TARGET) examples/use_test.ess -o $(BUILD_DIR)/use_test && \
+	  test "$$($(BUILD_DIR)/use_test)" = "use ok" && \
+	  echo "Inclusion test passed: use \"...\" attaches an .ess library"
+	@if ./$(TARGET) tests/fail_circular_a.ess \
+	  -o $(BUILD_DIR)/bad_circular_a > $(BUILD_DIR)/circular.err 2>&1; then \
+	  echo "circular include was not rejected"; exit 1; \
+	fi && test "$$(wc -l < $(BUILD_DIR)/circular.err)" -eq 1 && \
+	  grep -q "circular include" $(BUILD_DIR)/circular.err && \
+	  echo "Inclusion check: circular include rejected (one line)"
+
 # Lexer checks for C-style block comments.
 test-comments: $(TARGET)
 	@mkdir -p $(BUILD_DIR)
@@ -136,7 +149,7 @@ test-comments: $(TARGET)
 	  echo "Lexer check passed: line numbers tracked across block comments"
 
 # Core language + bootstrap checks.
-test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments
+test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments test-use
 	@mkdir -p $(BUILD_DIR)
 	@./$(TARGET) examples/hello.ess -o $(BUILD_DIR)/hello && \
 	  output="$$($(BUILD_DIR)/hello)" && \
@@ -264,7 +277,83 @@ test-riscv64: $(TARGET)
 	  echo "riscv64: QEMU not installed, link check only"; \
 	fi
 
-test-cross: test-targets test-x86-16 test-arm32 test-riscv64
+test-mips-ppc-asm: $(TARGET)
+	@mkdir -p $(BUILD_DIR)/targets
+	@for t in mips32 mips64 ppc32 ppc64; do \
+	  out=$(BUILD_DIR)/targets/hello_$$t; \
+	  rm -f $$out.asm; \
+	  if ./$(TARGET) --target=$$t --emit-asm examples/hello.ess \
+	    -o $$out; then :; fi; \
+	  test -s $$out.asm || exit 1; \
+	  echo "Target $$t: GNU assembly generated"; \
+	done
+	@out=$(BUILD_DIR)/targets/bare_mips32; rm -f $$out.asm; \
+	  if ./$(TARGET) --target=mips32 --emit-asm examples/bare_mips32.ess \
+	    -o $$out; then :; fi; \
+	  test -s $$out.asm && \
+	  grep -q 'move $$s2' $$out.asm && \
+	  grep -q 'nop' $$out.asm && \
+	  grep -q 'Lswap' $$out.asm && \
+	  echo "mips32 check passed: assembly + reg + little-endian swap"
+	@out=$(BUILD_DIR)/targets/bare_ppc32; rm -f $$out.asm; \
+	  if ./$(TARGET) --target=ppc32 --emit-asm examples/bare_ppc32.ess \
+	    -o $$out; then :; fi; \
+	  test -s $$out.asm && \
+	  grep -q 'mr r10' $$out.asm && \
+	  grep -q 'nop' $$out.asm && \
+	  grep -q 'Lswap' $$out.asm && \
+	  echo "ppc32 check passed: assembly + reg + little-endian swap"
+	@if ./$(TARGET) --target=mips32 tests/fail_wrong_register.ess \
+	  -o $(BUILD_DIR)/bad_mips_register > $(BUILD_DIR)/bad_mips_register.err 2>&1; then \
+	  echo "x86 register was accepted on mips32"; exit 1; \
+	fi && test "$$(wc -l < $(BUILD_DIR)/bad_mips_register.err)" -eq 1 && \
+	  grep -q "register 'rax' is not available on target 'mips32'" \
+	    $(BUILD_DIR)/bad_mips_register.err
+	@if ./$(TARGET) --target=ppc32 tests/fail_wrong_register.ess \
+	  -o $(BUILD_DIR)/bad_ppc_register > $(BUILD_DIR)/bad_ppc_register.err 2>&1; then \
+	  echo "x86 register was accepted on ppc32"; exit 1; \
+	fi && test "$$(wc -l < $(BUILD_DIR)/bad_ppc_register.err)" -eq 1 && \
+	  grep -q "register 'rax' is not available on target 'ppc32'" \
+	    $(BUILD_DIR)/bad_ppc_register.err
+
+
+# Windows PE targets. Assembly is always checked; object/PE linking runs
+# through the target's `ld` when a Windows (MSYS2/MinGW) or matching
+# cross binutils toolchain is available.
+test-win32: $(TARGET)
+	@mkdir -p $(BUILD_DIR)/targets
+	@./$(TARGET) --target=win32 --emit-asm examples/hello.ess \
+	  -o $(BUILD_DIR)/targets/hello_win32 || true
+	@test -s $(BUILD_DIR)/targets/hello_win32.exe.asm
+	@grep -q '_GetStdHandle@4' $(BUILD_DIR)/targets/hello_win32.exe.asm
+	@grep -q '_WriteFile@20' $(BUILD_DIR)/targets/hello_win32.exe.asm
+	@grep -q '_ExitProcess@4' $(BUILD_DIR)/targets/hello_win32.exe.asm
+	@./$(TARGET) --target=win32 --emit-asm examples/arena_test.ess \
+	  -o $(BUILD_DIR)/targets/arena_win32 || true
+	@test -s $(BUILD_DIR)/targets/arena_win32.exe.asm
+	@grep -q '_VirtualAlloc@16' $(BUILD_DIR)/targets/arena_win32.exe.asm
+	@grep -q '_VirtualFree@12' $(BUILD_DIR)/targets/arena_win32.exe.asm
+	@echo "win32 check passed: NASM -f win32 + kernel32 stdcall emitted"
+
+test-win64: $(TARGET)
+	@mkdir -p $(BUILD_DIR)/targets
+	@./$(TARGET) --target=win64 --emit-asm examples/hello.ess \
+	  -o $(BUILD_DIR)/targets/hello_win64 || true
+	@test -s $(BUILD_DIR)/targets/hello_win64.exe.asm
+	@grep -q 'GetStdHandle' $(BUILD_DIR)/targets/hello_win64.exe.asm
+	@grep -q 'WriteFile' $(BUILD_DIR)/targets/hello_win64.exe.asm
+	@grep -q 'ExitProcess' $(BUILD_DIR)/targets/hello_win64.exe.asm
+	@grep -q 'sub rsp, 32' $(BUILD_DIR)/targets/hello_win64.exe.asm
+	@./$(TARGET) --target=win64 --emit-asm examples/arena_test.ess \
+	  -o $(BUILD_DIR)/targets/arena_win64 || true
+	@test -s $(BUILD_DIR)/targets/arena_win64.exe.asm
+	@grep -q 'VirtualAlloc' $(BUILD_DIR)/targets/arena_win64.exe.asm
+	@grep -q 'VirtualFree' $(BUILD_DIR)/targets/arena_win64.exe.asm
+	@echo "win64 check passed: NASM -f win64 + kernel32 + MS x64 frame emitted"
+
+test-mips-ppc: test-mips-ppc-asm
+
+test-cross: test-targets test-win32 test-win64 test-x86-16 test-arm32 test-riscv64 test-mips-ppc-asm
 	@if ./$(TARGET) --target=arm32 tests/fail_wrong_register.ess \
 	  -o $(BUILD_DIR)/bad_register > $(BUILD_DIR)/bad_register.err 2>&1; then \
 	  echo "x86 register was accepted on arm32"; exit 1; \

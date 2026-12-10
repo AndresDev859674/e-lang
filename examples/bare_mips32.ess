@@ -1,0 +1,23 @@
+// MIPS32 big-endian demo: inline assembly, register binding, little-endian
+// scalar storage. On big-endian MIPS, le_u16 stores bytes low byte first.
+
+fn main() -> u64 {
+    reg s2 counter: u32 = 41;
+    counter = counter + 1;
+
+    arena 4096 {
+        let buf: ptr<u8> = alloc(16);
+        let wire: ptr<le_u16> = buf;
+        wire[0] = 0x1234;          // memory bytes on MIPS32: 34 12
+
+        if (counter == 42) {
+            sys_write(1, buf, 2);  // raw bytes: 34 12
+        }
+    }
+
+    asm {
+        "nop"
+    }
+
+    ret 0;
+}

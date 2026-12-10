@@ -8,10 +8,22 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define MAX_INCLUDE_STACK 64
+#define MAX_INCLUDED_FILES 256
+
+typedef struct {
+    char *active[MAX_INCLUDE_STACK];   /* canonical paths currently being read */
+    size_t active_count;
+    char *done[MAX_INCLUDED_FILES];    /* canonical paths already included */
+    size_t done_count;
+} IncludeState;
+
 typedef struct {
     const Token *tokens;
     size_t count;
     size_t pos;
+    const char *source_path;           /* file the tokens came from, or NULL */
+    IncludeState *includes;
     Program *program;
     char error[256];
 } Parser;
@@ -581,6 +593,374 @@ static int parse_expr(Parser *p, Expr *out)
     return binary_level(p, out, parse_bitor, comparison_op);
 }
 
+
+/* ---------------- direct file inclusion (`use "path";`) ---------------- */
+
+static int file_exists(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) {
+        return 0;
+    }
+    fclose(f);
+    return 1;
+}
+
+static int path_is_absolute(const char *path)
+{
+    if (path == NULL || path[0] == '\0') {
+        return 0;
+    }
+    if (path[0] == '/' || path[0] == '\\') {
+        return 1;
+    }
+    /* Windows drive letters: C:\... or C:/... */
+    if (isalpha((unsigned char)path[0]) && path[1] == ':') {
+        return 1;
+    }
+    return 0;
+}
+
+/* Lexical normalization: unify separators, drop ".", resolve ".." where a
+ * previous segment can absorb it, preserve a leading root or drive prefix. */
+static char *normalize_path(const char *orig)
+{
+    int is_abs;
+    int has_drive = 0;
+    int drive_abs = 0;
+    char drive[3];
+    char *copy;
+    char *scan;
+    char *p;
+    char **segs = NULL;
+    size_t seg_count = 0;
+    size_t i;
+    size_t total;
+    char *out;
+    char *w;
+
+    if (orig == NULL || orig[0] == '\0') {
+        return ess_strndup(".", 1);
+    }
+
+    copy = ess_strndup(orig, strlen(orig));
+    for (p = copy; *p != '\0'; ++p) {
+        if (*p == '\\') {
+            *p = '/';
+        }
+    }
+
+    drive[0] = '\0';
+    scan = copy;
+    if (isalpha((unsigned char)copy[0]) && copy[1] == ':') {
+        has_drive = 1;
+        drive[0] = copy[0];
+        drive[1] = ':';
+        drive[2] = '\0';
+        scan = copy + 2;
+        if (scan[0] == '/') {
+            drive_abs = 1;
+            ++scan;
+        }
+    }
+    is_abs = copy[0] == '/' || drive_abs;
+    if (copy[0] == '/' && scan == copy) {
+        ++scan;
+    }
+
+    p = scan;
+    while (*p != '\0') {
+        char *start;
+        size_t len;
+        while (*p == '/') {
+            ++p;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        start = p;
+        while (*p != '/' && *p != '\0') {
+            ++p;
+        }
+        len = (size_t)(p - start);
+        if (len == 1 && start[0] == '.') {
+            continue;
+        }
+        if (len == 2 && start[0] == '.' && start[1] == '.') {
+            if (seg_count > 0 && strcmp(segs[seg_count - 1], "..") != 0) {
+                free(segs[seg_count - 1]);
+                --seg_count;
+                continue;
+            }
+            if (is_abs) {
+                continue;
+            }
+        }
+        segs = (char **)ess_realloc(segs, (seg_count + 1) * sizeof(*segs));
+        segs[seg_count++] = ess_strndup(start, len);
+    }
+    free(copy);
+
+    total = 1;
+    if (has_drive) {
+        total += 2;
+    }
+    if (is_abs) {
+        total += 1;
+    }
+    for (i = 0; i < seg_count; ++i) {
+        total += strlen(segs[i]) + (i + 1 < seg_count ? 1 : 0);
+    }
+    /* separator between root/drive and first segment */
+    if (seg_count > 0 && (is_abs || has_drive)) {
+        total += 1;
+    }
+
+    out = (char *)ess_malloc(total + 4);
+    w = out;
+    if (has_drive) {
+        *w++ = drive[0];
+        *w++ = ':';
+    }
+    if (is_abs) {
+        *w++ = '/';
+    }
+    for (i = 0; i < seg_count; ++i) {
+        size_t len = strlen(segs[i]);
+        if (i > 0 || is_abs || has_drive) {
+            *w++ = '/';
+        }
+        memcpy(w, segs[i], len);
+        w += len;
+        free(segs[i]);
+    }
+    *w = '\0';
+    free(segs);
+
+    if (w == out) {
+        memcpy(out, ".", 2);
+    }
+    /* C: root without any segments keeps its trailing slash if present. */
+    return out;
+}
+
+static char *path_dirname_dup(const char *path)
+{
+    const char *slash1;
+    const char *slash2;
+    const char *slash;
+    size_t len;
+
+    slash1 = strrchr(path, '/');
+    slash2 = strrchr(path, '\\');
+    slash = slash1;
+    if (slash2 != NULL && (slash == NULL || slash2 > slash)) {
+        slash = slash2;
+    }
+    if (slash == NULL) {
+        return NULL;
+    }
+    len = (size_t)(slash - path);
+    if (len == 0) {
+        len = 1; /* root directory */
+    }
+    return ess_strndup(path, len);
+}
+
+static char *resolve_include_path(const char *current_file, const char *req_path)
+{
+    char *candidate;
+
+    if (req_path == NULL || req_path[0] == '\0') {
+        return NULL;
+    }
+
+    if (path_is_absolute(req_path)) {
+        candidate = normalize_path(req_path);
+        if (file_exists(candidate)) {
+            return candidate;
+        }
+        free(candidate);
+        return NULL;
+    }
+
+    /* Relative to the directory of the including file first. */
+    if (current_file != NULL) {
+        char *dir = path_dirname_dup(current_file);
+        if (dir != NULL) {
+            size_t dir_len = strlen(dir);
+            size_t req_len = strlen(req_path);
+            int need_sep = dir_len > 0 && dir[dir_len - 1] != '/' && dir[dir_len - 1] != '\\';
+            char *joined = (char *)ess_malloc(dir_len + (size_t)(need_sep ? 1 : 0) + req_len + 1);
+            char *norm;
+
+            memcpy(joined, dir, dir_len);
+            if (need_sep) {
+                joined[dir_len] = '/';
+            }
+            memcpy(joined + dir_len + (size_t)(need_sep ? 1 : 0), req_path, req_len + 1);
+            norm = normalize_path(joined);
+            free(joined);
+            free(dir);
+            if (file_exists(norm)) {
+                return norm;
+            }
+            free(norm);
+        }
+    }
+
+    /* Fall back to the working directory. */
+    candidate = normalize_path(req_path);
+    if (file_exists(candidate)) {
+        return candidate;
+    }
+    free(candidate);
+    return NULL;
+}
+
+static char *read_include_file(const char *path)
+{
+    FILE *file = fopen(path, "rb");
+    char *source;
+    long length;
+
+    if (file == NULL) {
+        return NULL;
+    }
+    if (fseek(file, 0, SEEK_END) != 0 || (length = ftell(file)) < 0 ||
+        fseek(file, 0, SEEK_SET) != 0) {
+        fclose(file);
+        return NULL;
+    }
+    source = (char *)ess_malloc((size_t)length + 1);
+    if (fread(source, 1, (size_t)length, file) != (size_t)length) {
+        free(source);
+        fclose(file);
+        return NULL;
+    }
+    source[length] = '\0';
+    fclose(file);
+    return source;
+}
+
+static int include_path_equal(const char *a, const char *b)
+{
+#ifdef _WIN32
+    /* Windows file names are case-insensitive; separators are normalized. */
+    while (*a != '\0' && *b != '\0') {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) {
+            return 0;
+        }
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+#else
+    return strcmp(a, b) == 0;
+#endif
+}
+
+static int include_in_list(char *const *list, size_t count, const char *path)
+{
+    size_t i;
+    for (i = 0; i < count; ++i) {
+        if (include_path_equal(list[i], path)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int parse_unit(Parser *parser);
+static int parse_stmt(Parser *p, Stmt *out);
+
+static int parse_use(Parser *p)
+{
+    const Token *path_tok;
+    char *req_path;
+    char *resolved;
+    char *source;
+    TokenList tokens;
+    Parser sub;
+    char lex_err[256];
+    int use_line;
+
+    use_line = peek(p)->line;
+    ++p->pos; /* 'use' */
+    if (!expect(p, TOK_STR, "module path string after 'use'", &path_tok) ||
+        !expect(p, TOK_SEMI, "';' after module path", NULL)) {
+        return 0;
+    }
+
+    req_path = ess_strndup((const char *)path_tok->str, path_tok->str_len);
+    resolved = resolve_include_path(p->source_path, req_path);
+    if (resolved == NULL) {
+        set_error(p, "line %d: cannot open included file '%s'", use_line, req_path);
+        free(req_path);
+        return 0;
+    }
+    free(req_path);
+
+    if (p->includes->active_count > 0 &&
+        include_in_list(p->includes->active, p->includes->active_count, resolved)) {
+        set_error(p, "line %d: circular include '%s'", use_line, resolved);
+        free(resolved);
+        return 0;
+    }
+    if (include_in_list(p->includes->done, p->includes->done_count, resolved)) {
+        free(resolved);
+        return 1;
+    }
+    if (p->includes->active_count >= MAX_INCLUDE_STACK) {
+        set_error(p, "line %d: include nesting too deep", use_line);
+        free(resolved);
+        return 0;
+    }
+    if (p->includes->done_count >= MAX_INCLUDED_FILES) {
+        set_error(p, "line %d: too many included files", use_line);
+        free(resolved);
+        return 0;
+    }
+
+    source = read_include_file(resolved);
+    if (source == NULL) {
+        set_error(p, "line %d: cannot read included file '%s'", use_line, resolved);
+        free(resolved);
+        return 0;
+    }
+
+    memset(&tokens, 0, sizeof(tokens));
+    if (!lexer_tokenize(source, &tokens, lex_err, sizeof(lex_err))) {
+        set_error(p, "%s: %s", resolved, lex_err);
+        free(source);
+        free(resolved);
+        return 0;
+    }
+
+    p->includes->active[p->includes->active_count++] = resolved;
+    memset(&sub, 0, sizeof(sub));
+    sub.tokens = tokens.items;
+    sub.count = tokens.count;
+    sub.source_path = resolved;
+    sub.includes = p->includes;
+    sub.program = p->program;
+
+    if (!parse_unit(&sub)) {
+        --p->includes->active_count;
+        set_error(p, "%s: %s", resolved, sub.error);
+        lexer_free(&tokens);
+        free(source);
+        free(resolved);
+        return 0;
+    }
+
+    --p->includes->active_count;
+    p->includes->done[p->includes->done_count++] = resolved;
+    lexer_free(&tokens);
+    free(source);
+    return 1;
+}
+
 static int opcode_for(const char *name, long long *out)
 {
     static const struct {
@@ -601,7 +981,6 @@ static int opcode_for(const char *name, long long *out)
     return 0;
 }
 
-static int parse_stmt(Parser *p, Stmt *out);
 
 static int parse_block_body(Parser *p, Stmt *owner)
 {
@@ -1068,26 +1447,24 @@ static int parse_endian_attribute(Parser *p, int *out_endian)
     return expect(p, TOK_RPAREN, "')' after @endian", NULL);
 }
 
-int parser_parse(const Token *tokens, size_t count, Program **out_program,
-                 char *err, size_t err_size)
+
+static int parse_unit(Parser *parser)
 {
-    Parser parser;
-
-    memset(&parser, 0, sizeof(parser));
-    parser.tokens = tokens;
-    parser.count = count;
-    parser.program = ast_new_program();
-
-    while (peek(&parser)->kind != TOK_EOF) {
-        if (peek(&parser)->kind == TOK_FN) {
-            if (!parse_function(&parser, MODE_LOW)) {
-                goto error;
+    while (peek(parser)->kind != TOK_EOF) {
+        if (peek(parser)->kind == TOK_FN) {
+            if (!parse_function(parser, MODE_LOW)) {
+                return 0;
             }
-        } else if (peek(&parser)->kind == TOK_AT) {
+        } else if (peek(parser)->kind == TOK_IDENT &&
+                   strcmp(peek(parser)->text, "use") == 0) {
+            if (!parse_use(parser)) {
+                return 0;
+            }
+        } else if (peek(parser)->kind == TOK_AT) {
             const Token *attr;
-            if (parser.pos + 1 < parser.count &&
-                peek(&parser)->kind == TOK_AT) {
-                attr = &parser.tokens[parser.pos + 1];
+            if (parser->pos + 1 < parser->count &&
+                peek(parser)->kind == TOK_AT) {
+                attr = &parser->tokens[parser->pos + 1];
             } else {
                 attr = NULL;
             }
@@ -1095,45 +1472,76 @@ int parser_parse(const Token *tokens, size_t count, Program **out_program,
                 (strcmp(attr->text, "high") == 0 ||
                  strcmp(attr->text, "low") == 0)) {
                 int mode = strcmp(attr->text, "high") == 0 ? MODE_HIGH : MODE_LOW;
-                parser.pos += 2; /* '@' + mode name */
-                if (peek(&parser)->kind != TOK_FN) {
-                    set_error(&parser, "line %d: expected 'fn' after '@high'/'@low'",
-                              peek(&parser)->line);
-                    goto error;
+                parser->pos += 2; /* '@' + mode name */
+                if (peek(parser)->kind != TOK_FN) {
+                    set_error(parser, "line %d: expected 'fn' after '@high'/'@low'",
+                              peek(parser)->line);
+                    return 0;
                 }
-                if (!parse_function(&parser, mode)) {
-                    goto error;
+                if (!parse_function(parser, mode)) {
+                    return 0;
                 }
             } else {
                 int endian = ENDIAN_DEFAULT;
-                if (!parse_endian_attribute(&parser, &endian)) {
-                    goto error;
+                if (!parse_endian_attribute(parser, &endian)) {
+                    return 0;
                 }
-                if (peek(&parser)->kind != TOK_IDENT ||
-                    strcmp(peek(&parser)->text, "bitstruct") != 0) {
-                    set_error(&parser, "line %d: @endian must precede a bitstruct",
-                              peek(&parser)->line);
-                    goto error;
+                if (peek(parser)->kind != TOK_IDENT ||
+                    strcmp(peek(parser)->text, "bitstruct") != 0) {
+                    set_error(parser, "line %d: @endian must precede a bitstruct",
+                              peek(parser)->line);
+                    return 0;
                 }
-                if (!parse_bitstruct(&parser, endian)) {
-                    goto error;
+                if (!parse_bitstruct(parser, endian)) {
+                    return 0;
                 }
             }
-        } else if (peek(&parser)->kind == TOK_IDENT &&
-                   strcmp(peek(&parser)->text, "bitstruct") == 0) {
-            if (!parse_bitstruct(&parser, ENDIAN_DEFAULT)) {
-                goto error;
+        } else if (peek(parser)->kind == TOK_IDENT &&
+                   strcmp(peek(parser)->text, "bitstruct") == 0) {
+            if (!parse_bitstruct(parser, ENDIAN_DEFAULT)) {
+                return 0;
             }
         } else {
-            set_error(&parser, "line %d: expected 'fn' or 'bitstruct'", peek(&parser)->line);
-            goto error;
+            set_error(parser, "line %d: expected 'fn', 'bitstruct' or 'use'", peek(parser)->line);
+            return 0;
         }
+    }
+    return 1;
+}
+
+int parser_parse_file(const Token *tokens, size_t count,
+                      const char *source_path, Program **out_program,
+                      char *err, size_t err_size)
+{
+    Parser parser;
+    IncludeState includes;
+    char *root_norm = NULL;
+    size_t i;
+
+    memset(&parser, 0, sizeof(parser));
+    memset(&includes, 0, sizeof(includes));
+    if (source_path != NULL) {
+        root_norm = normalize_path(source_path);
+        includes.active[includes.active_count++] = root_norm;
+    }
+    parser.tokens = tokens;
+    parser.count = count;
+    parser.source_path = source_path;
+    parser.includes = &includes;
+    parser.program = ast_new_program();
+
+    if (!parse_unit(&parser)) {
+        goto error;
     }
     if (parser.program->function_count == 0) {
         set_error(&parser, "line 1: no 'main' function");
         goto error;
     }
 
+    for (i = 0; i < includes.done_count; ++i) {
+        free(includes.done[i]);
+    }
+    free(root_norm);
     *out_program = parser.program;
     return 1;
 
@@ -1141,6 +1549,16 @@ error:
     if (err_size > 0) {
         snprintf(err, err_size, "%s", parser.error);
     }
+    for (i = 0; i < includes.done_count; ++i) {
+        free(includes.done[i]);
+    }
+    free(root_norm);
     ast_free_program(parser.program);
     return 0;
+}
+
+int parser_parse(const Token *tokens, size_t count, Program **out_program,
+                 char *err, size_t err_size)
+{
+    return parser_parse_file(tokens, count, NULL, out_program, err, err_size);
 }

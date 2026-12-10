@@ -1,0 +1,6 @@
+// Negative test helper for circular include rejection.
+use "fail_circular_a.ess";
+
+fn helper_b() -> u64 {
+    ret 1;
+}

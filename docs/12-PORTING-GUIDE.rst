@@ -26,12 +26,110 @@ E// keeps OS and object-format details behind ``src/platform.h``, and keeps the 
 +-----------------------------------------------+----------------------+------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------+
 | RISC-V 64 (``riscv64``)                       | implemented          | ELF64 at ``0x80000000``                                                            | ``riscv64-elf-as`` + ``riscv64-elf-ld`` (falls back from ``riscv64-linux-gnu-*``) |
 +-----------------------------------------------+----------------------+------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------+
+| Windows 32-bit (``win32``)                    | implemented          | PE32 executable (``.exe``), kernel32.dll                                           | ``nasm -f win32`` + ``ld -m i386pe``; MSYS2/MinGW; stdcall                        |
++-----------------------------------------------+----------------------+------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------+
+| Windows 64-bit (``win64``)                    | implemented          | PE32+ executable (``.exe``), kernel32.dll                                          | ``nasm -f win64`` + ``ld -m i386pep``; Microsoft x64 + shadow                     |
++-----------------------------------------------+----------------------+------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------+
+| MIPS32 (``mips32``)                           | implemented          | ELF32 big-endian Linux MIPS                                                        | ``mips-linux-gnu-as`` + ``mips-linux-gnu-ld``; delay slots                        |
++-----------------------------------------------+----------------------+------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------+
+| MIPS64 (``mips64``)                           | implemented          | ELF64 big-endian Linux MIPS                                                        | ``mips64-linux-gnuabi64-as`` + ``mips64-linux-gnuabi64-ld``                       |
++-----------------------------------------------+----------------------+------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------+
+| PowerPC 32 (``ppc32``)                        | implemented          | ELF32 big-endian Linux PowerPC                                                     | ``powerpc-linux-gnu-as`` + ``powerpc-linux-gnu-ld``; ``sc``                       |
++-----------------------------------------------+----------------------+------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------+
+| PowerPC 64 (``ppc64``)                        | implemented          | ELF64 big-endian Linux PowerPC                                                     | ``powerpc64-linux-gnu-as`` + ``powerpc64-linux-gnu-ld``; ``sc``                   |
++-----------------------------------------------+----------------------+------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------+
 | E// bytecode                                  | implemented (subset) | raw ``.essb``                                                                      | built into ``essc`` / ``essvm``                                                   |
 +-----------------------------------------------+----------------------+------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------+
 
 The non-x86-64 backends implement the core language: integers, pointers, arithmetic and comparisons, ``if``/``while``, arenas with ``alloc``, indexed byte/word/dword access, ``raw``, ``asm``, and target-appropriate output via ``sys_write``. Session-backed ``str``/``vec<T>`` and the socket/process helpers remain available only on the x86-64 backends; other targets reject those constructs with a one-line diagnostic. The x86-16 backend additionally truncates values to 16 bits and rejects 32/64-bit memory accesses.
 
-The compiler itself is hosted C99 and can run on any POSIX-like host with a C compiler. The *generated* programs are what the target table describes.
+The compiler itself is hosted C99. On POSIX-like hosts it needs ``nasm`` + ``ld`` for the native target; on Windows hosts, build under MSYS2/MinGW (``_WIN32``, with ``_WIN64`` on 64-bit hosts) with NASM + ``ld`` and ``kernel32.dll``. The default target is ``x86_64-linux`` on POSIX, ``win64`` on 64-bit Windows, and ``win32`` on 32-bit Windows. The *generated* programs are what the target table describes.
+
+Windows targets
+~~~~~~~~~~~~~~~
+
+``win32`` reuses ``codegen_x86_32``; ``win64`` reuses ``codegen_x86_64`` with
+``codegen_x86_64_set_ms_abi(1)``.
+
+* **win32**: NASM ``-f win32``; ``ld -m i386pe -e _main ... -lkernel32``;
+  process entry ``_main``; Win32 API symbols are ``_Name@N`` stdcall
+  (e.g. ``_GetStdHandle@4``, ``_WriteFile@20``, ``_VirtualAlloc@16``,
+  ``_VirtualFree@12``, ``_ExitProcess@4``); arguments are pushed right-to-left
+  and callee-popped; output is PE ``.exe``. Verified shapes are
+  ``examples/hello.ess`` and ``examples/arena_test.ess`` with ``--emit-asm``
+  and, when MinGW binutils are present, object/PE linking.
+* **win64**: NASM ``-f win64``; ``ld -m i386pep -e _start ... -lkernel32``;
+  Microsoft x64 ABI: RCX/RDX/R8/R9 integer args, stack args above shadow,
+  32-byte shadow space, 16-byte stack alignment; kernel32.dll imports are
+  undecorated (``GetStdHandle``, ``WriteFile``, ``VirtualAlloc``,
+  ``VirtualFree``, ``ExitProcess``, ``CreateFileA``, ``ReadFile``,
+  ``CloseHandle``); output is PE32+ ``.exe``.
+
+Syscall-backed core, arenas (``VirtualAlloc``/``VirtualFree`` on Windows,
+static checkpoint arenas on MIPS/PowerPC where noted by the platform layer),
+``sys_write``, and arena scope teardown work; session-backed ``str``/``vec<T>``
+and socket/process helpers remain limited as in section 1.
+
+MIPS targets
+~~~~~~~~~~~~
+
+``mips32`` and ``mips64`` reuse ``codegen_mips.c``. GNU MIPS assembly uses
+``$v0`` return/accumulator, ``$a0``-``$a3`` argument registers, ``$sp``,
+``$ra``, ``$fp``, ``$t0``-``$t3`` scratch, explicit ``nop`` in every branch or
+jump delay slot, and ``.set noreorder``. Linux MIPS syscalls use ``syscall``
+with number in ``$v0``, arguments in ``$a0``-``$a3``, result ``$v0``, error
+flag ``$a3``; MIPS32 uses o32 ``__NR_*`` (base 4000), MIPS64 uses n64
+``__NR_*`` (base 5000). ``reg`` names include ``v0``, ``v1``, ``a0``-``a3``,
+``t0``-``t9``, ``s0``-``s8``, ``k0``/``k1``, ``gp``, ``sp``, ``fp``, ``ra``,
+``at``, ``zero`` (without the leading ``$``). Targets are big-endian;
+``EssTarget.little_endian`` is 0; ``le_*`` values are byte-reversed. Verified
+example: ``examples/bare_mips32.ess``. Cross tools:
+``mips-linux-gnu-as``/``mips-linux-gnu-ld`` or
+``mips64-linux-gnuabi64-as``/``mips64-linux-gnuabi64-ld``; QEMU:
+``qemu-mips`` / ``qemu-mips64``.
+
+PowerPC targets
+~~~~~~~~~~~~~~~
+
+``ppc32`` and ``ppc64`` reuse ``codegen_ppc.c``. GNU PowerPC assembly uses
+``r0``, stack pointer ``r1``, ``r3``-``r10`` argument/return registers,
+``r3`` accumulator, frame pointer ``r31``, ``lr`` saved/restored with
+``mflr``/``mtlr``, ``sc`` syscalls, and ``nop`` where useful. Linux PowerPC
+syscall number is in ``r0``; arguments are ``r3``-``r8``; result is ``r3``;
+errors are returned as negative errno. Syscalls include ``sc``; no delay slot
+is inserted. ``reg`` names include ``r0``, ``r1``, ``r3``-``r31`` (``r2`` is
+reserved by the platform ABI but not emitted by this backend). Targets are
+Big-Endian; ``EssTarget.little_endian`` is 0; ``le_*`` values are
+byte-reversed; ``be_*`` values need no conversion. Verified example:
+``examples/bare_ppc32.ess``. Cross tools: ``powerpc-linux-gnu-as`` +
+``powerpc-linux-gnu-ld`` or ``powerpc64-linux-gnu-as`` +
+``powerpc64-linux-gnu-ld``; QEMU: ``qemu-ppc`` / ``qemu-ppc64``.
+
+``make test-cross`` runs ``test-mips-ppc-asm`` (``mips32``, ``mips64``,
+``ppc32``, ``ppc64``, ``examples/bare_mips32.ess``,
+``examples/bare_ppc32.ess``), ``test-win32``, and ``test-win64`` in addition
+to the existing x86/ARM/RISC-V checks; cross-link checks are skipped or
+reported when matching MinGW/MIPS/PowerPC binutils are not installed.
+
+Source inclusion
+~~~~~~~~~~~~~~~~
+
+``use "path/to/file.ess";`` is a lightweight top-level include. It recursively
+splices another ``.ess`` source file's top-level contributions (in this
+compiler, shared ``bitstruct`` layouts and any other top-level forms accepted
+by the parser) into the same program; it is not an external build-system
+dependency. Paths are normalized. A relative path first resolves against the
+directory containing the file with the ``use`` directive, then against the
+working directory. The main source file itself counts as already active.
+
+A canonical file is included at most once (diamond includes are deduplicated).
+An include that reaches an already-active file on the current include chain is
+rejected with ``circular include``; missing files are rejected with
+``cannot open included file``. Included files may contain their own ``use``
+directives, resolved relative to *their* directory. Errors inside an included
+file are prefixed with that file's path. Circular rejection is verified by
+``tests/fail_circular_a.ess`` / ``tests/fail_circular_b.ess``; a compiling,
+running inclusion test is ``examples/use_test.ess`` + ``examples/use_lib.ess``.
 
 .. _2-the-platform-boundary:
 
@@ -336,9 +434,9 @@ The model is:
 - The **backend** decides whether a swap is needed for its target.
 - The **platform** provides the swap instructions if the backend cannot emit them directly.
 
-On a little-endian target, a big-endian declared value needs a swap and a little-endian one does not. On a big-endian target, the rule inverts. All implemented native targets are little-endian, so each backend swaps when the declared order is big; ``EssTarget.little_endian`` records the target property for future big-endian ports.
+On a little-endian target, a big-endian declared value needs a swap and a little-endian one does not. On a big-endian target, the rule inverts. ``EssTarget.little_endian`` records the target property. Little-endian targets include x86-16/x86-32/x86-64, Windows ``win32``/``win64``, ARM32, RISC-V64; big-endian targets include MIPS32/MIPS64 (``mips32``/``mips64``) and PowerPC32/PowerPC64 (``ppc32``/``ppc64``). When no ``--endian`` is passed, the program default byte order follows ``EssTarget.little_endian``.
 
-The implemented swaps are ``rol ax, 8`` on x86-16, ``rol``/``bswap`` on x86-32 and x86-64 (with ``bswap`` unsupported for 64-bit values on x86-32), ``rev``/``rev16`` on ARM32, and a shift/mask byte loop on RISC-V. A new backend must derive the rule from its target rather than copy the x86-64 constant.
+The implemented swaps are ``rol ax, 8`` on x86-16, ``rol``/``bswap`` on x86-32 and x86-64 (with ``bswap`` unsupported for 64-bit values on x86-32), ``rev``/``rev16`` on ARM32, a shift/mask byte loop on RISC-V, MIPS, and PowerPC. Big-endian targets swap when the resolved declared order is ``le_*`` / ``ENDIAN_LITTLE``; ``be_*`` / ``ENDIAN_BIG`` needs no swap. A new backend must derive the rule from its target rather than copy the x86-64 constant.
 
 .. _10-common-porting-mistakes:
 

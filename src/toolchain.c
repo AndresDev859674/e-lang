@@ -12,6 +12,29 @@ char *ess_shell_quote(const char *text)
     char *out;
     char *p;
 
+#ifdef _WIN32
+    /* cmd.exe quoting: wrap in double quotes; embedded double quotes are
+     * escaped with a backslash. Windows file names cannot contain '"'. */
+    for (i = 0; text[i] != '\0'; ++i) {
+        extra += text[i] == '"' ? 1 : 0;
+    }
+    size = strlen(text) + extra + 3; /* opening/closing quote + NUL */
+    out = (char *)malloc(size);
+    if (out == NULL) {
+        return NULL;
+    }
+    p = out;
+    *p++ = '"';
+    for (i = 0; text[i] != '\0'; ++i) {
+        if (text[i] == '"') {
+            *p++ = '\\';
+        }
+        *p++ = text[i];
+    }
+    *p++ = '"';
+    *p = '\0';
+    return out;
+#else
     for (i = 0; text[i] != '\0'; ++i) {
         extra += text[i] == '\'' ? 4 : 1;
     }
@@ -33,20 +56,30 @@ char *ess_shell_quote(const char *text)
     *p++ = '\'';
     *p = '\0';
     return out;
+#endif
 }
 
 int ess_tool_available(const char *name)
 {
-    char *quoted = ess_shell_quote(name);
     char command[512];
     int status;
 
-    if (quoted == NULL) {
+    if (name == NULL || name[0] == '\0') {
         return 0;
     }
-    snprintf(command, sizeof(command), "command -v %s >/dev/null 2>&1", quoted);
+#ifdef _WIN32
+    snprintf(command, sizeof(command), "where %s >NUL 2>&1", name);
+#else
+    {
+        char *quoted = ess_shell_quote(name);
+        if (quoted == NULL) {
+            return 0;
+        }
+        snprintf(command, sizeof(command), "command -v %s >/dev/null 2>&1", quoted);
+        free(quoted);
+    }
+#endif
     status = system(command);
-    free(quoted);
     return status == 0;
 }
 
