@@ -1,0 +1,43 @@
+name: Deploy Release
+
+on:
+  workflow_run:
+    workflows: ["Build E//"]
+    types: [completed]
+    branches: [ master ]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    name: Publish GitHub Release
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Artifacts from Build E//
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p artifacts
+          gh run download "${{ github.event.workflow_run.id }}" \
+            --repo "${{ github.repository }}" \
+            --dir artifacts
+          find artifacts -type f \( -name "*.tar.gz" -o -name "*.zip" \) -exec mv {} artifacts/ \;
+
+      - name: Create Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          HEAD_SHA="${{ github.event.workflow_run.head_sha }}"
+          DATE=$(date -u +%Y-%m-%d)
+          SHORT_SHA=$(echo "$HEAD_SHA" | cut -c1-7)
+          TAG="nightly-${DATE}-${SHORT_SHA}"
+          TITLE="e-lang-${DATE} (${SHORT_SHA})"
+          gh release create "$TAG" artifacts/*.tar.gz artifacts/*.zip \
+            --repo "${{ github.repository }}" \
+            --target "$HEAD_SHA" \
+            --title "$TITLE" \
+            --notes "Automated release for commit \`${SHORT_SHA}\` (${DATE}) built by \`Build E//\`." \
+            --prerelease

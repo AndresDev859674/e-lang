@@ -32,12 +32,24 @@ jobs:
             target: x86_64-windows-gnu
             ext: .exe
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.14.0
       - name: Build
         run: make CC="zig cc -target ${{ matrix.target }}" TARGET="essc${{ matrix.ext }}" VM_TARGET="essvm${{ matrix.ext }}"
+      - name: Package Artifact
+        run: |
+          mkdir -p release_assets
+          if [ "${{ matrix.ext }}" = ".exe" ]; then
+            zip -j release_assets/e-lang-${{ matrix.name }}.zip essc.exe essvm.exe LICENSE README.md
+          else
+            tar -czf release_assets/e-lang-${{ matrix.name }}.tar.gz essc essvm LICENSE README.md
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.name }}
+          path: release_assets/*
 
   darwin:
     name: Build (${{ matrix.name }})
@@ -50,12 +62,20 @@ jobs:
             runner: macos-latest
             arch: arm64
           - name: darwin-amd64
-            runner: macos-13
+            runner: macos-15-intel
             arch: x86_64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build
         run: make CC="clang -arch ${{ matrix.arch }}"
+      - name: Package Artifact
+        run: |
+          mkdir -p release_assets
+          tar -czf release_assets/e-lang-${{ matrix.name }}.tar.gz essc essvm LICENSE README.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.name }}
+          path: release_assets/*
 
   freebsd:
     name: Build (${{ matrix.name }})
@@ -77,18 +97,32 @@ jobs:
           arch: ${{ matrix.arch }}
           usesh: true
           prepare: pkg install -y gmake
-          run: gmake CC="cc"
+          run: |
+            gmake CC="cc"
+            mkdir -p release_assets
+            tar -czf release_assets/e-lang-${{ matrix.name }}.tar.gz essc essvm LICENSE README.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.name }}
+          path: release_assets/*
 
   openbsd:
     name: Build (openbsd-amd64)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: vmactions/openbsd-vm@v1
         with:
           usesh: true
           prepare: pkg_add gmake
-          run: gmake CC="cc"
+          run: |
+            gmake CC="cc"
+            mkdir -p release_assets
+            tar -czf release_assets/e-lang-openbsd-amd64.tar.gz essc essvm LICENSE README.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-openbsd-amd64
+          path: release_assets/*
 
   netbsd:
     name: Build (netbsd-amd64)
@@ -110,4 +144,9 @@ jobs:
               gcc -std=c99 -Wall -Wextra -pedantic -Isrc -Isrc/frontend -Isrc/codegen -Isrc/platform -Isrc/vm src/common.c src/main.c src/target.c src/frontend/*.c src/codegen/*.c src/platform/*.c src/vm/bytecode.c src/vm/vm.c -o essc
               gcc -std=c99 -Wall -Wextra -pedantic -Isrc -Isrc/vm src/vm/essvm.c src/vm/vm.c src/vm/bytecode.c src/common.c -o essvm
             fi
-
+            mkdir -p release_assets
+            tar -czf release_assets/e-lang-netbsd-amd64.tar.gz essc essvm LICENSE README.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-netbsd-amd64
+          path: release_assets/*
