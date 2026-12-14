@@ -17,7 +17,7 @@ VM_OBJECTS := $(BUILD_DIR)/vm/essvm.o $(BUILD_DIR)/vm/vm.o \
 
 .PHONY: all clean test bootstrap advanced test-advanced test-endian \
         test-targets test-cross test-x86-16 test-arm32 test-riscv64 \
-        test-apps test-comments test-use test-mips-ppc test-win32 test-win64 test-mips-ppc-asm
+        test-apps test-comments test-use test-build-sys test-mips-ppc test-win32 test-win64 test-mips-ppc-asm
 
 all: $(TARGET) $(VM_TARGET)
 
@@ -149,8 +149,16 @@ test-comments: $(TARGET)
 	fi && grep -q "line 6: undeclared 'ghost'" $(BUILD_DIR)/comment_line.err && \
 	  echo "Lexer check passed: line numbers tracked across block comments"
 
+# Native E// build system: `essc build` interprets build.ess and runs the
+# manifest it declares.
+test-build-sys: $(TARGET)
+	@out="$$(./$(TARGET) build -f examples/project_demo/build.ess)" && \
+	  test "$$out" = "$$(printf '  build project_demo\n  run ./build/project_demo\n6 120')" && \
+	  test -x examples/project_demo/build/project_demo && \
+	  echo "Build system test passed: build.ess registered and built project_demo"
+
 # Core language + bootstrap checks.
-test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments test-use
+test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments test-use test-build-sys
 	@mkdir -p $(BUILD_DIR)
 	@./$(TARGET) examples/hello.ess -o $(BUILD_DIR)/hello && \
 	  output="$$($(BUILD_DIR)/hello)" && \
@@ -201,6 +209,11 @@ test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments test-use
 	@./$(TARGET) examples/reg_scope_test.ess -o $(BUILD_DIR)/reg_scope_test && \
 	  test "$$($(BUILD_DIR)/reg_scope_test)" = "12" && \
 	  echo "Register scope test passed: no slot leak from register bindings"
+	@./$(TARGET) examples/fn_calls_test.ess -o $(BUILD_DIR)/fn_calls_test && \
+	  expected="$$(printf '30 55 3628800 7 18446744073709551615 1 0')" && \
+	  actual="$$($(BUILD_DIR)/fn_calls_test)" && \
+	  test "$$actual" = "$$expected" && \
+	  echo "Function test passed: parameters, nested calls, recursion, unary operators"
 	@if ./$(TARGET) examples/fail_low_high.ess -o $(BUILD_DIR)/fail_low_high 2>$(BUILD_DIR)/fail_low_high.err; then \
 	  echo "examples/fail_low_high.ess was not rejected"; exit 1; \
 	fi && test "$$(wc -l < $(BUILD_DIR)/fail_low_high.err)" -eq 1 && \

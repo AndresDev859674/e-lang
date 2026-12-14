@@ -181,8 +181,7 @@ static void free_slot(Ctx *ctx, size_t slot)
     }
 }
 
-static Symbol *lookup(Ctx *ctx, const char *name)
-{
+static Symbol *lookup(Ctx *ctx, const char *name){
     /* Search inner scopes first, then outer ones (shadowing works by order). */
     size_t i = ctx->symbol_count;
     while (i > 0) {
@@ -221,6 +220,17 @@ static int resolve(Ctx *ctx, const char *name, int line, Symbol **out,
 static int resolve_endian(const Ctx *ctx, int endian)
 {
     return endian == ENDIAN_DEFAULT ? ctx->program->default_endian : endian;
+}
+
+static const Function *find_function(const Program *program, const char *name)
+{
+    size_t i;
+    for (i = 0; i < program->function_count; ++i) {
+        if (strcmp(program->functions[i].name, name) == 0) {
+            return &program->functions[i];
+        }
+    }
+    return NULL;
 }
 
 static int width_bytes(int width)
@@ -603,6 +613,43 @@ static int check_expr(Ctx *ctx, Expr *expr, char *err, size_t err_size)
         return 1;
     }
 
+    case EXPR_UNARY:
+        if (!check_expr(ctx, expr->sub, err, err_size)) {
+            return 0;
+        }
+        expr->type = expr->sub->type;
+        expr->width = expr->op == UNOP_NOT ? 64 : expr->sub->width;
+        expr->endian = expr->sub->endian;
+        expr->elem_size = expr->sub->elem_size;
+        return 1;
+
+    case EXPR_CALL: {
+        const Function *callee = find_function(ctx->program, expr->name);
+        size_t i;
+        if (callee == NULL) {
+            set_error(err, err_size, "line %d: unknown function '%s'",
+                      expr->line, expr->name);
+            return 0;
+        }
+        if (callee->param_count != expr->arg_count) {
+            set_error(err, err_size,
+                      "line %d: function '%s' expects %zu argument(s), got %zu",
+                      expr->line, expr->name, callee->param_count,
+                      expr->arg_count);
+            return 0;
+        }
+        for (i = 0; i < expr->arg_count; ++i) {
+            if (!check_expr(ctx, expr->args[i], err, err_size)) {
+                return 0;
+            }
+        }
+        expr->type = callee->return_type;
+        expr->width = callee->return_width;
+        expr->endian = resolve_endian(ctx, callee->return_endian);
+        expr->elem_size = width_bytes(callee->return_width);
+        return 1;
+    }
+
     case EXPR_BUILTIN: {
         int expected = builtin_argc(expr->name);
         size_t i;
@@ -804,9 +851,20 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
                     return 0;
                 }
             } else {
-                set_error(err, err_size, "line %d: unknown function '%s'",
-                          stmt->line, stmt->name);
-                return 0;
+                const Function *callee = find_function(ctx->program, stmt->name);
+                if (callee == NULL) {
+                    set_error(err, err_size, "line %d: unknown function '%s'",
+                              stmt->line, stmt->name);
+                    return 0;
+                }
+                if (callee->param_count != stmt->arg_count) {
+                    set_error(err, err_size,
+                              "line %d: function '%s' expects %zu argument(s), got %zu",
+                              stmt->line, stmt->name, callee->param_count,
+                              stmt->arg_count);
+                    return 0;
+                }
+                stmt->user_call = 1;
             }
             for (a = 0; a < stmt->arg_count; ++a) {
                 if (!check_expr(ctx, &stmt->args[a], err, err_size)) {
@@ -1009,11 +1067,34 @@ static int analyze_function(const Program *program, Function *function,
                             char *err, size_t err_size)
 {
     Ctx ctx;
+    size_t start;
+    size_t i;
+
     memset(&ctx, 0, sizeof(ctx));
     ctx.program = program;
     ctx.mode = function->mode;
-    return analyze_block(&ctx, function->body, function->body_count,
-                         &function->stack_bytes, 0, err, err_size);
+
+    /* Parameters live in the function's outermost scope and occupy the first
+     * stack slots, so ordinary identifier lookup finds them from the body. */
+    start = enter_scope(&ctx);
+    for (i = 0; i < function->param_count; ++i) {
+        Param *param = &function->params[i];
+        int endian = resolve_endian(&ctx, param->endian);
+        size_t slot = alloc_slot(&ctx);
+        declare(&ctx, param->name, param->type, slot, -1, NULL,
+                param->width, endian, function->line);
+    }
+    if (!analyze_block(&ctx, function->body, function->body_count,
+                       &function->stack_bytes, 0, err, err_size)) {
+        leave_scope(&ctx, start, 0);
+        return 0;
+    }
+    leave_scope(&ctx, start, 0);
+
+    /* The prologue frame covers every slot the function ever uses, including
+     * parameter slots and slots of nested scopes. */
+    function->stack_bytes = ((ctx.next_slot * 8 + 15) / 16) * 16;
+    return 1;
 }
 
 int analyzer_analyze(const Program *program, char *err, size_t err_size)

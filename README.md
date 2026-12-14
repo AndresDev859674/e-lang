@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/AndresDev859674/e-lang/actions/workflows/main.yml"><img alt="Build Status" src="https://shields.io/github/actions/workflow/status/AndresDev859674/e-lang/main.yml?branch=master&style=flat&labelColor=111111&logo=github&logoColor=grey"></a>
-  <img src="https://shields.io/badge/release-0.3.0-46B884?style=flat&labelColor=111111"></a>
+  <img src="https://shields.io/badge/release-0.4.0-46B884?style=flat&labelColor=111111"></a>
   <a href="LICENSE"><img alt="License: GPL v3" src="https://shields.io/badge/license-GPL%20v3-46B884?style=flat&labelColor=111111"></a>
 </p>
 
@@ -46,14 +46,14 @@ C++ buys power with endless complexity, implicit costs, and manual memory manage
 - **Zero-GC deterministic memory safety.** Memory comes from Arenas and Memory Sessions, is owned explicitly with `move`, and is released at scope exit—no borrow checker, no reference counting, no tracing collector, no hidden allocation.
 - **Explicit hybrid control.** `@low` gives cycle-accurate hardware access; `@high` gives `str`, `vec<T>`, `if`/`while`, and sessions. Both live in one universal language with no invisible barriers.
 - **General-purpose by default.** CLI tools, services, parsers, algorithms, games, and user-space apps are first-class programs here, not an afterthought to OS development.
-- **No heavy build system.** One command compiles a program: `essc input.ess -o output`. No manifests, no dependency resolver, no build graph. Direct source inclusion with `use "path/file.ess";` attaches your own `.ess` libraries; paths resolve relative to the current file, then the working directory; circular includes are rejected and each file is included once.
+- **No heavy build system.** One command compiles a program: `essc input.ess -o output`. No manifests, no dependency resolver, no build graph. Direct source inclusion with `use "path/file.ess";` attaches your own `.ess` libraries; paths resolve relative to the current file, then the working directory; circular includes are rejected and each file is included once. When a project outgrows one command, an optional `build.ess` script drives `essc build` with the same zero-dependency toolchain.
 - **Hardware is first-class.** Raw bytes, inline NASM, explicit register binding, bit-exact structs, and native byte-order swaps remain language features.
 - **Pragmatic diagnostics.** The compiler does not nag about unused variables, widening, or raw addresses. It only stops on real memory-safety violations such as use-after-move or escaping arena pointers.
 - **Constrained hardware is a proof point, not the label.** The toolchain also fits a 16-bit IBM PC with 640KB RAM, which simply shows how little weight the design carries.
 
 | Concern | C++ | Rust | E// |
 | --- | --- | --- | --- |
-| Build experience | Headers, templates, link complexity | Cargo workspace, resolver, long compile times | One command, milliseconds, no manifests |
+| Build experience | Headers, templates, link complexity | Cargo workspace, resolver, long compile times | One command or a tiny `build.ess` script, milliseconds |
 | Memory safety | Manual `new`/`delete`, leaks by default | Borrow checker + lifetime annotations | Arenas + Sessions + explicit `move`, no GC |
 | Runtime cost | Hidden constructors/destructors | Hidden monomorphization and checks | No runtime, no libc, visible instructions |
 | Hardware access | Available, but outside the type system | Available with unsafe escape hatches | `@low` is a first-class, explicit mode |
@@ -113,6 +113,7 @@ $ paru -S essc-git
 
 ```text
 usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--org=addr] [--boot] [--emit-asm | --emit-bytecode | --vm]
+       essc build [-f build.ess]
 ```
 
 | Flag | Meaning |
@@ -136,6 +137,38 @@ $ ./essc --target=riscv64 examples/bare_riscv64.ess -o build/bare_riscv64
 $ ./essc examples/vm_test.ess --emit-bytecode -o build/vm_test.essb
 $ ./essvm build/vm_test.essb
 ```
+
+### `essc build` and `build.ess`
+
+For multi-file projects, `essc build` looks for `build.ess` in the current directory (or takes `-f <file.ess>`) and interprets it as ordinary E// code. The script calls a small set of build builtins to declare what to produce:
+
+| Builtin | Meaning |
+| --- | --- |
+| `build_exe(name, src_path)` | Registers an executable target. |
+| `build_target(target_triple)` | Sets `--target`, for example `"x86_64-linux"` or `"arm32"`. |
+| `build_out_dir(dir)` | Sets the output directory (default `"build"`). |
+| `build_opt(flag)` | Passes an extra compiler flag, for example `"--emit-asm"`. |
+| `build_run(cmd)` | Runs a post-build command or test binary. |
+
+```ess
+// build.ess
+fn main() -> u64 {
+    build_out_dir("build");
+    build_exe("project_demo", "main.ess");
+    build_opt("--emit-asm");
+    build_run("./build/project_demo");
+    ret 0;
+}
+```
+
+```console
+$ ./essc build
+  build project_demo
+  run ./build/project_demo
+6 120
+```
+
+The script runs with the directory containing `build.ess` as its working directory, so source paths, the output directory, and `build_run` commands are all project-relative. See [`examples/project_demo/`](examples/project_demo) for a complete multi-file project (`build.ess`, `main.ess`, `math_utils.ess`).
 
 ### Targets
 
@@ -185,6 +218,7 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | **Inclusion** | `use "path/file.ess";` top-level source inclusion; relative + working-directory resolution, duplicate suppression, circular-include rejection. |
 | **Targets** | Native backends selected by `--target`: x86-64 Linux/freestanding, x86-32, x86-16, ARM32, RISC-V64, Windows `win32`/`win64`, MIPS32/64, PowerPC32/64; `make test-cross`. |
 | **Endianness** | Explicit `be_*`/`le_*` types, `@endian(big|little)` bitstructs, `--endian=big`, little-endian targets, and big-endian MIPS/PowerPC targets with automatic `le_*`/`be_*` conversion. |
+| **Functions** | `fn name(a: u64, b: u64) -> u64 { ... }` declarations, typed parameters, nested calls, recursion, and `-`/`!`/`~` unary operators. |
 | **Control flow** | `if`/`else`, `while`, comparisons, arithmetic (`+ - * / %`), shifts and bitwise operators (`<< >> & | ^`). |
 | **Syscalls** | `sys_write`, `sys_open`, `sys_read`, `sys_close`, `sys_run`, `argc`, `argv`, `rdtsc`, and TCP: `sys_socket`, `sys_bind`, `sys_listen`, `sys_accept`, `sys_setsockopt`. |
 | **E//VM** | Portable stack-machine bytecode (`.essb`) executed by `essvm`; arenas, indexed memory, strings, `sys_write`, `+`/`-`, and bit packing. |
@@ -217,6 +251,8 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | `examples/bare_ppc32.ess` | PowerPC `asm`, register binding, `le_u16` on big-endian | bytes `34 12` on PPC32 |
 | `examples/use_test.ess` | `use "..."` source inclusion + shared `bitstruct` | `use ok` |
 | `examples/use_lib.ess` | included `.ess` library | attached by `use_test.ess` |
+| `examples/fn_calls_test.ess` | parameters, nested calls, recursion, unary `- ! ~` | `30 55 3628800 7 18446744073709551615 1 0` |
+| `examples/project_demo/` | `build.ess` + `main.ess` + `math_utils.ess` | `6 120` via `essc build` |
 
 Concrete outputs:
 
@@ -336,6 +372,7 @@ The commonly quoted “~14 ms” and “12 KB self-hosted compiler” are theref
 .
 ├── src/                     # E//C bootstrap: strict C99 reference compiler
 │   ├── main.c               # CLI and pipeline
+│   ├── build.c              # `essc build`: build.ess interpreter and manifest runner
 │   ├── common.c             # shared allocation, containers, diagnostics
 │   ├── target.c             # --target table and register validation data
 │   ├── frontend/            # source text to analyzed AST
@@ -373,6 +410,7 @@ The commonly quoted “~14 ms” and “12 KB self-hosted compiler” are theref
 ├── examples/                # apps, hardware, network, and negative examples
 ├── tests/                   # negative tests and the TCP test client
 ├── docs/                    # the knowledge base
+├── releases/                # per-version release notes (reStructuredText)
 ├── Makefile
 ├── LICENSE                  # GNU GPL v3.0
 ├── SECURITY.md              # threat model and private vulnerability reporting
@@ -405,18 +443,27 @@ Start with the philosophy, then follow the language and internals chapters in or
 
 ---
 
+## Releases
+
+Release notes live in [`releases/`](releases/), one reStructuredText file per version:
+
+- [`releases/v0.4.0.rst`](releases/v0.4.0.rst) — current
+- [`releases/v0.3.0.rst`](releases/v0.3.0.rst)
+- [`releases/v0.2.0.rst`](releases/v0.2.0.rst)
+- [`releases/v0.1.0.rst`](releases/v0.1.0.rst)
+
+---
+
 ## What E// does not have (yet)
 
 Honesty is part of the design. The current implementation is intentionally small:
 
-- No user-defined function parameters, calls, or recursion. Only `main` is invoked; extra `fn` bodies are emitted but not callable.
 - No general structs or arrays. `bitstruct` only packs fields into a single integer.
-- No unary minus, `!`, or `~`. Use `0 - x` for negation.
 - No casts, character literals, floating point, or string interpolation.
 - Native pointer indexing is a **byte offset**, not an element offset: for `ptr<u32> p`, a native backend's `p[1]` addresses `base + 1` with a four-byte access width. The bytecode VM instead scales the index by the element size, so the same expression addresses `base + 4` there.
 - Comparisons are signed (`setl`/`setg`), while division is unsigned (`div`).
 - Scalar `be_*`/`le_*` slot swaps are native-only; the VM applies byte order for typed pointer loads/stores.
-- The bytecode backend supports straight-line code only: no `if`/`while`, no `* / %` or shifts, and no file or socket builtins.
+- The bytecode backend supports straight-line code only: no `if`/`while`, no `* / %` or shifts, and no file or socket builtins. It does support `+`/`-`, unary operators, and straight-line user-function calls.
 - There is no borrow checker or lifetime inference by design. `move` and arena expiry are enforced; plain pointer copies are not tracked. Safety comes from deterministic regions and explicit ownership, not compiler analysis.
 
 These limits are documented with workarounds in the relevant chapters. They are the current edge of the implementation, not a promise of the final language.

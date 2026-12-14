@@ -1,0 +1,25 @@
+========
+v0.1.0
+========
+
+Added
+-----
+
+- Initial release of E// (``.ess``), a systems programming language with a strict C99 reference compiler and a portable bytecode interpreter.
+- x86-64 Linux backend: ``.ess`` source is lowered to NASM assembly, assembled with ``nasm -f elf64``, and linked with ``ld`` into a static ELF64 executable that issues raw Linux syscalls and links no libc.
+- CLI: ``essc <input.ess> [-o output] [--endian=little|big] [--emit-asm | --emit-bytecode | --vm]``. ``--emit-asm`` keeps the generated assembly, ``--emit-bytecode`` writes an ``.essb`` file, and ``--vm`` executes the bytecode in-process.
+- Type system: ``u1`` through ``u64``, ``bin<N>``, ``ptr<T>``, plus explicit ``be_u16``/``be_u32``/``be_u64`` and ``le_u16``/``le_u32``/``le_u64`` byte-order types.
+- Memory primitives: ``arena N { ... }`` with bump allocation through ``alloc(n)`` and deterministic teardown; ownership transfer with ``move``; nested lexical scopes and shadowing.
+- Bit-exact layouts: ``bitstruct`` declarations with arbitrary field widths and ``pad: N;``, packed with ``bitpack(...)`` and annotated with ``@endian(big|little)``.
+- Hardware and binary control: ``raw { ... }`` byte emission, ``opbin`` named opcodes, inline ``asm { "..." }`` NASM lines, and ``reg <register> name: type = value;`` physical register binding.
+- Control flow and expressions: ``if``/``else``, ``while``, comparisons, ``+ - * / %``, shifts, and bitwise ``& | ^``.
+- Builtins and syscalls: ``sys_write``, ``sys_open``, ``sys_read``, ``sys_close``, ``sys_run``, ``argc``, ``argv``, ``rdtsc``, and the TCP set ``sys_socket``, ``sys_bind``, ``sys_listen``, ``sys_accept``, ``sys_setsockopt``.
+- E//VM: the ``essvm`` interpreter executes portable ``.essb`` bytecode with arenas, indexed memory, strings, ``sys_write``, ``+``/``-``, and bit packing.
+- Self-hosting bootstrap: ``make bootstrap`` compiles ``src_ess/essc.ess`` with the C compiler, then uses the result to rebuild itself and compile ``examples/hello.ess``.
+- Examples covering arenas, ownership, hardware access, the VM, ELF parsing, endianness, a Fibonacci benchmark, and a TCP echo server; negative tests for double move, use-after-move, and expired arena pointers.
+- Documentation chapters 01-06 in Markdown, including philosophy, getting started, syntax and types, memory and arenas, the ownership system, and hardware/binary control.
+
+Changed
+-------
+
+- Establishes the initial repository baseline; there is no earlier tag to compare against.

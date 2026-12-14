@@ -1,8 +1,10 @@
 #include "codegen_x86_32.h"
 
+#include "common.h"
 #include "platform.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static unsigned long label_counter = 0;
@@ -116,6 +118,28 @@ static void emit_session_cleanup_all(FILE *out)
 
 static void emit_expr(FILE *out, const Expr *expr, const char *reg);
 static void emit_str_operand(FILE *out, const Expr *expr);
+
+/* E//-to-E// call sequence for user-defined functions: arguments are
+ * evaluated left to right into an aligned outgoing area and passed on the
+ * stack (cdecl order), with the return value in eax. */
+static void emit_user_call(FILE *out, const char *name, Expr *const *args,
+                           size_t arg_count)
+{
+    size_t frame = ((arg_count * 4 + 15) / 16) * 16;
+    size_t i;
+
+    if (frame > 0) {
+        fprintf(out, "    sub esp, %zu\n", frame);
+    }
+    for (i = 0; i < arg_count; ++i) {
+        emit_expr(out, args[i], "eax");
+        fprintf(out, "    mov [esp + %zu], eax\n", i * 4);
+    }
+    fprintf(out, "    call %s\n", name);
+    if (frame > 0) {
+        fprintf(out, "    add esp, %zu\n", frame);
+    }
+}
 
 /* Load an indexed base into reg. A register-bound base is pushed first so that
  * evaluating the index cannot clobber it. */
@@ -272,6 +296,29 @@ static void emit_expr(FILE *out, const Expr *expr, const char *reg)
             fprintf(out, "    %s al\n", set != NULL ? set : "sete");
             fprintf(out, "    movzx eax, al\n");
         }
+        if (strcmp(reg, "eax") != 0) {
+            fprintf(out, "    mov %s, eax\n", reg);
+        }
+        break;
+
+    case EXPR_UNARY:
+        emit_expr(out, expr->sub, "eax");
+        if (expr->op == UNOP_NEG) {
+            fprintf(out, "    neg eax\n");
+        } else if (expr->op == UNOP_NOT) {
+            fprintf(out, "    test eax, eax\n");
+            fprintf(out, "    sete al\n");
+            fprintf(out, "    movzx eax, al\n");
+        } else {
+            fprintf(out, "    not eax\n");
+        }
+        if (strcmp(reg, "eax") != 0) {
+            fprintf(out, "    mov %s, eax\n", reg);
+        }
+        break;
+
+    case EXPR_CALL:
+        emit_user_call(out, expr->name, expr->args, expr->arg_count);
         if (strcmp(reg, "eax") != 0) {
             fprintf(out, "    mov %s, eax\n", reg);
         }
@@ -578,6 +625,18 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
 
     case STMT_CALL: {
         const char *helper = "ess_sys_write";
+        if (stmt->user_call) {
+            Expr **argv = NULL;
+            if (stmt->arg_count > 0) {
+                argv = (Expr **)ess_malloc(stmt->arg_count * sizeof(*argv));
+                for (i = 0; i < stmt->arg_count; ++i) {
+                    argv[i] = &stmt->args[i];
+                }
+            }
+            emit_user_call(out, stmt->name, argv, stmt->arg_count);
+            free(argv);
+            break;
+        }
         if (strcmp(stmt->name, "send_buffer") == 0) {
             /* Ownership sink: consumes the value, emits no code. */
             fprintf(out, "    ; send_buffer consumed ownership\n");
@@ -734,6 +793,11 @@ static void emit_function(FILE *out, const Function *function)
     fprintf(out, "    mov ebp, esp\n");
     if (function->stack_bytes > 0) {
         fprintf(out, "    sub esp, %zu\n", function->stack_bytes);
+    }
+    /* Materialize stack-passed parameters into their analyzer slots. */
+    for (i = 0; i < function->param_count; ++i) {
+        fprintf(out, "    mov eax, [ebp+%zu]\n", 8 + i * 4);
+        fprintf(out, "    mov [ebp-%zu], eax\n", slot_offset(i));
     }
     for (i = 0; i < function->body_count; ++i) {
         emit_stmt(out, &function->body[i]);

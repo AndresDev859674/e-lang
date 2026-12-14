@@ -1,0 +1,64 @@
+// User-defined functions: typed parameters, nested calls, recursion, and the
+// unary operators -, ! and ~.
+
+fn add(a: u64, b: u64) -> u64 {
+    ret a + b;
+}
+
+fn fib(n: u64) -> u64 {
+    if (n < 2) {
+        ret n;
+    }
+    ret fib(n - 1) + fib(n - 2);
+}
+
+fn fact(n: u64) -> u64 {
+    if (n <= 1) {
+        ret 1;
+    }
+    ret n * fact(n - 1);
+}
+
+fn print_num(v: u64, buf: ptr<u8>) -> u64 {
+    let pos: u64 = 32;
+    if (v == 0) {
+        pos = pos - 1;
+        buf[pos] = 48;
+    }
+    while (v != 0) {
+        pos = pos - 1;
+        buf[pos] = 48 + (v % 10);
+        v = v / 10;
+    }
+    sys_write(1, buf + pos, 32 - pos);
+    ret 0;
+}
+
+fn main() -> u64 {
+    let sum: u64 = add(10, 20);
+    let fib10: u64 = fib(10);
+    let fact10: u64 = fact(10);
+    let neg: u64 = -5;
+    let all_bits: u64 = ~0;
+    let not_zero: u64 = !0;
+    let not_seven: u64 = !7;
+
+    arena 128 {
+        let buf: ptr<u8> = alloc(32);
+        print_num(sum, buf);
+        sys_write(1, " ", 1);
+        print_num(fib10, buf);
+        sys_write(1, " ", 1);
+        print_num(fact10, buf);
+        sys_write(1, " ", 1);
+        print_num(neg + 12, buf);
+        sys_write(1, " ", 1);
+        print_num(all_bits, buf);
+        sys_write(1, " ", 1);
+        print_num(not_zero, buf);
+        sys_write(1, " ", 1);
+        print_num(not_seven, buf);
+        sys_write(1, "\n", 1);
+    }
+    ret 0;
+}

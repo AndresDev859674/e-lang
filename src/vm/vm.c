@@ -17,6 +17,10 @@
  * the interpreter read or write arbitrary host memory. */
 #define VM_MAX_REGIONS 64
 
+/* Each user-function call snapshots the whole slot file so recursion gets a
+ * fresh frame; the depth cap keeps the VM deterministic and bounded. */
+#define VM_MAX_CALL_DEPTH 64
+
 typedef struct {
     unsigned long long base;
     unsigned long long size;
@@ -28,6 +32,10 @@ typedef struct {
     size_t region_count;
     const Bytecode *bc;
     size_t pc;
+    long long frame_slots[VM_MAX_CALL_DEPTH][VM_SLOTS];
+    size_t frame_pc[VM_MAX_CALL_DEPTH];
+    long long frame_dest[VM_MAX_CALL_DEPTH];
+    int depth;
 } VM;
 
 static int slot_ptr(VM *vm, long long index, long long **out,
@@ -411,6 +419,66 @@ int vm_run(const Bytecode *bc, int *exit_code, char *err, size_t err_size)
                 !slot_ptr(&vm, instr->c, &r, err, err_size)) return 0;
             *r = *p | *q;
             break;
+
+        case OP_NEG:
+            if (!slot_ptr(&vm, instr->a, &p, err, err_size) ||
+                !slot_ptr(&vm, instr->b, &q, err, err_size)) return 0;
+            *q = (long long)(0ULL - (unsigned long long)*p);
+            break;
+
+        case OP_NOT:
+            if (!slot_ptr(&vm, instr->a, &p, err, err_size) ||
+                !slot_ptr(&vm, instr->b, &q, err, err_size)) return 0;
+            *q = *p == 0 ? 1 : 0;
+            break;
+
+        case OP_BNOT:
+            if (!slot_ptr(&vm, instr->a, &p, err, err_size) ||
+                !slot_ptr(&vm, instr->b, &q, err, err_size)) return 0;
+            *q = ~*p;
+            break;
+
+        case OP_CALL: {
+            long long i;
+            if (vm.depth >= VM_MAX_CALL_DEPTH) {
+                snprintf(err, err_size, "call depth limit reached");
+                return 0;
+            }
+            if (instr->a < 0 || (size_t)instr->a >= bc->count) {
+                snprintf(err, err_size, "call target out of range");
+                return 0;
+            }
+            if (instr->c < 0 || instr->c > VM_SLOTS ||
+                instr->b < 0 || instr->b + instr->c > VM_SLOTS) {
+                snprintf(err, err_size, "call argument range out of bounds");
+                return 0;
+            }
+            memcpy(vm.frame_slots[vm.depth], vm.slots, sizeof(vm.slots));
+            vm.frame_pc[vm.depth] = vm.pc;
+            vm.frame_dest[vm.depth] = instr->d;
+            for (i = 0; i < instr->c; ++i) {
+                vm.slots[i] = vm.slots[instr->b + i];
+            }
+            ++vm.depth;
+            vm.pc = (size_t)instr->a;
+            break;
+        }
+
+        case OP_FRET: {
+            long long value;
+            if (!slot_ptr(&vm, instr->a, &p, err, err_size)) return 0;
+            value = *p;
+            if (vm.depth == 0) {
+                *exit_code = (int)value;
+                return 1;
+            }
+            --vm.depth;
+            memcpy(vm.slots, vm.frame_slots[vm.depth], sizeof(vm.slots));
+            vm.pc = vm.frame_pc[vm.depth];
+            if (!slot_ptr(&vm, vm.frame_dest[vm.depth], &q, err, err_size)) return 0;
+            *q = value;
+            break;
+        }
 
         case OP_WRITE: {
             int fd;

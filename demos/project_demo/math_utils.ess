@@ -1,0 +1,18 @@
+// Integer helpers shared by the demo executable.
+// main.ess attaches this file with `use "math_utils.ess";`.
+
+fn gcd(a: u64, b: u64) -> u64 {
+    while (b != 0) {
+        let t: u64 = b;
+        b = a % b;
+        a = t;
+    }
+    ret a;
+}
+
+fn fact(n: u64) -> u64 {
+    if (n <= 1) {
+        ret 1;
+    }
+    ret n * fact(n - 1);
+}

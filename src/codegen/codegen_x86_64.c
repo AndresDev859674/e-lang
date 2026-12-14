@@ -1,8 +1,10 @@
 #include "codegen_x86_64.h"
 
+#include "common.h"
 #include "platform.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static unsigned long label_counter = 0;
@@ -132,6 +134,63 @@ static void emit_session_cleanup_all(FILE *out)
 
 static void emit_expr(FILE *out, const Expr *expr, const char *reg);
 static void emit_str_operand(FILE *out, const Expr *expr);
+
+/* E//-to-E// call sequence for user-defined functions. Arguments are evaluated
+ * left to right into a 16-byte-aligned outgoing area and the first six are
+ * loaded into the System V integer argument registers; any further arguments
+ * stay on the stack where the callee reads them above its frame. */
+static void emit_user_call(FILE *out, const char *name, Expr *const *args,
+                           size_t arg_count)
+{
+    static const char *const sysv_regs[6] = {
+        "rdi", "rsi", "rdx", "rcx", "r8", "r9"
+    };
+    static const char *const ms_regs[4] = { "rcx", "rdx", "r8", "r9" };
+    size_t frame;
+    size_t i;
+
+    if (ms_abi) {
+        size_t need = arg_count > 4
+            ? 32 + (arg_count - 4) * 8   /* shadow space + stack arguments */
+            : arg_count * 8;            /* temporaries only */
+        frame = ((need + 15) / 16) * 16;
+        if (frame > 0) {
+            fprintf(out, "    sub rsp, %zu\n", frame);
+        }
+        for (i = 0; i < arg_count; ++i) {
+            emit_expr(out, args[i], "rax");
+            fprintf(out, "    mov [rsp + %zu], rax\n", i * 8);
+        }
+        for (i = 0; i < arg_count && i < 4; ++i) {
+            fprintf(out, "    mov %s, [rsp + %zu]\n", ms_regs[i], i * 8);
+        }
+        fprintf(out, "    call %s\n", name);
+        if (frame > 0) {
+            fprintf(out, "    add rsp, %zu\n", frame);
+        }
+        return;
+    }
+
+    frame = ((arg_count * 8 + 15) / 16) * 16;
+    if (frame > 0) {
+        fprintf(out, "    sub rsp, %zu\n", frame);
+    }
+    for (i = 0; i < arg_count; ++i) {
+        emit_expr(out, args[i], "rax");
+        fprintf(out, "    mov [rsp + %zu], rax\n", i * 8);
+    }
+    for (i = 0; i < arg_count && i < 6; ++i) {
+        fprintf(out, "    mov %s, [rsp + %zu]\n", sysv_regs[i], i * 8);
+    }
+    for (i = 6; i < arg_count; ++i) {
+        fprintf(out, "    mov rax, [rsp + %zu]\n", i * 8);
+        fprintf(out, "    mov [rsp + %zu], rax\n", (i - 6) * 8);
+    }
+    fprintf(out, "    call %s\n", name);
+    if (frame > 0) {
+        fprintf(out, "    add rsp, %zu\n", frame);
+    }
+}
 
 /* Microsoft x64 call sequence: 32-byte shadow space, stack args above it,
  * 16-byte alignment, RCX/RDX/R8/R9 for the first four integer arguments.
@@ -324,6 +383,29 @@ static void emit_expr(FILE *out, const Expr *expr, const char *reg)
             fprintf(out, "    %s al\n", set != NULL ? set : "sete");
             fprintf(out, "    movzx rax, al\n");
         }
+        if (strcmp(reg, "rax") != 0) {
+            fprintf(out, "    mov %s, rax\n", reg);
+        }
+        break;
+
+    case EXPR_UNARY:
+        emit_expr(out, expr->sub, "rax");
+        if (expr->op == UNOP_NEG) {
+            fprintf(out, "    neg rax\n");
+        } else if (expr->op == UNOP_NOT) {
+            fprintf(out, "    test rax, rax\n");
+            fprintf(out, "    sete al\n");
+            fprintf(out, "    movzx rax, al\n");
+        } else {
+            fprintf(out, "    not rax\n");
+        }
+        if (strcmp(reg, "rax") != 0) {
+            fprintf(out, "    mov %s, rax\n", reg);
+        }
+        break;
+
+    case EXPR_CALL:
+        emit_user_call(out, expr->name, expr->args, expr->arg_count);
         if (strcmp(reg, "rax") != 0) {
             fprintf(out, "    mov %s, rax\n", reg);
         }
@@ -667,6 +749,18 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
 
     case STMT_CALL: {
         const char *helper = "ess_sys_write";
+        if (stmt->user_call) {
+            Expr **argv = NULL;
+            if (stmt->arg_count > 0) {
+                argv = (Expr **)ess_malloc(stmt->arg_count * sizeof(*argv));
+                for (i = 0; i < stmt->arg_count; ++i) {
+                    argv[i] = &stmt->args[i];
+                }
+            }
+            emit_user_call(out, stmt->name, argv, stmt->arg_count);
+            free(argv);
+            break;
+        }
         if (strcmp(stmt->name, "send_buffer") == 0) {
             /* Ownership sink: consumes the value, emits no code. */
             fprintf(out, "    ; send_buffer consumed ownership\n");
@@ -849,6 +943,9 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
 
 static void emit_function(FILE *out, const Function *function)
 {
+    static const char *const arg_regs[6] = {
+        "rdi", "rsi", "rdx", "rcx", "r8", "r9"
+    };
     size_t i;
 
     fprintf(out, "%s:\n", function->name);
@@ -856,6 +953,25 @@ static void emit_function(FILE *out, const Function *function)
     fprintf(out, "    mov rbp, rsp\n");
     if (function->stack_bytes > 0) {
         fprintf(out, "    sub rsp, %zu\n", function->stack_bytes);
+    }
+    /* Materialize parameters into their analyzer-assigned slots. */
+    for (i = 0; i < function->param_count; ++i) {
+        if (ms_abi) {
+            static const char *const ms_regs[4] = { "rcx", "rdx", "r8", "r9" };
+            if (i < 4) {
+                fprintf(out, "    mov [rbp-%zu], %s\n",
+                        slot_offset(i), ms_regs[i]);
+            } else {
+                fprintf(out, "    mov rax, [rbp+%zu]\n", 48 + (i - 4) * 8);
+                fprintf(out, "    mov [rbp-%zu], rax\n", slot_offset(i));
+            }
+        } else if (i < 6) {
+            fprintf(out, "    mov [rbp-%zu], %s\n",
+                    slot_offset(i), arg_regs[i]);
+        } else {
+            fprintf(out, "    mov rax, [rbp+%zu]\n", 16 + (i - 6) * 8);
+            fprintf(out, "    mov [rbp-%zu], rax\n", slot_offset(i));
+        }
     }
     for (i = 0; i < function->body_count; ++i) {
         emit_stmt(out, &function->body[i]);

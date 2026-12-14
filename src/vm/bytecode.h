@@ -20,6 +20,11 @@ typedef enum {
     OP_AND_IMM,         /* a = src, b = mask, c = dst */
     OP_SHL_IMM,         /* a = src, b = shift, c = dst */
     OP_OR,              /* a = lhs, b = rhs, c = dst */
+    OP_NEG,             /* a = src, b = dst */
+    OP_NOT,             /* a = src, b = dst (logical) */
+    OP_BNOT,            /* a = src, b = dst (bitwise) */
+    OP_CALL,            /* a = entry pc, b = arg base, c = arg count, d = dest */
+    OP_FRET,            /* a = value slot; returns from the current function */
     OP_WRITE,           /* a = fd slot, b = ptr slot, c = len slot */
     OP_RET,             /* a = exit-code slot */
     OP_HALT

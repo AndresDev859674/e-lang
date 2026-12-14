@@ -16,15 +16,18 @@ A ``.ess`` file is a sequence of function definitions and bitstruct definitions:
 .. code-block:: ebnf
 
    program     = { function | bitstruct } ;
-   function    = "fn" IDENT "(" ")" "->" type "{" { statement } "}" ;
+   function    = "fn" IDENT "(" [ param { "," param } ] ")"
+                 [ "->" type ] "{" { statement } "}" ;
+   param       = IDENT ":" type ;
    bitstruct   = [ "@endian" "(" ( "big" | "little" ) ")" ]
                  "bitstruct" IDENT "{" { field } "}" ;
    field       = IDENT ":" type ";" | "pad" ":" INTEGER ";" ;
 
 - At least one function must exist, and it must be named ``main``.
 - Function names must be unique.
-- Parameters are rejected with ``parameters are not supported``.
-- Only ``main`` is invoked by the generated ``_start``. Other functions are emitted into the assembly but cannot be called from E// source.
+- Parameters are ``name: type`` pairs, separated by commas. They are ordinary locals inside the function and may be reassigned.
+- ``-> type`` is optional. A function without it is a procedure; it still returns ``u64`` ``0`` when it falls off the end.
+- Every function is emitted, and any function can be called from E// source, including recursively. ``main`` is the one invoked by the generated ``_start``.
 - There are no global variables, imports, modules, or type declarations other than ``bitstruct``.
 
 Minimal program:
@@ -34,6 +37,34 @@ Minimal program:
    fn main() -> u64 {
        ret 0;
    }
+
+Functions and calls
+~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: text
+
+   fn add(a: u64, b: u64) -> u64 {
+       ret a + b;
+   }
+
+   fn fact(n: u64) -> u64 {
+       if (n <= 1) {
+           ret 1;
+       }
+       ret n * fact(n - 1);
+   }
+
+   fn main() -> u64 {
+       let x: u64 = add(10, 20);      // call in an expression
+       let f: u64 = fact(x - 10);     // recursion
+       add(x, f);                    // call as a statement (result discarded)
+       ret 0;
+   }
+
+- Calls are ``name(arg, ...)``. The analyzer checks the name and the argument count against the declaration.
+- Arguments are evaluated left to right.
+- The return value is the function's ``ret`` expression, or ``0`` when execution reaches the closing brace.
+- Native backends pass arguments using the target's integer calling convention (registers first, then the stack); the callee materializes parameters into ordinary stack slots.
 
 .. _2-comments-and-whitespace:
 
@@ -385,8 +416,9 @@ Creates a fixed-capacity arena for the duration of the block. See `04-MEMORY-AND
 .. code-block:: text
 
    ret expression;
+   ret;
 
-Returns a 64-bit value. The value is placed in ``rax``; the generated epilogue restores ``rsp``/``rbp`` and returns. A function that falls off the end implicitly returns ``0`` (the code generator appends ``mov rax, 0`` before the epilogue).
+Returns a 64-bit value. The value is placed in ``rax``; the generated epilogue restores ``rsp``/``rbp`` and returns. ``ret;`` without an expression returns ``0`` and is convenient in procedures. A function that falls off the end implicitly returns ``0`` (the code generator appends ``mov rax, 0`` before the epilogue).
 
 .. _raw:
 
@@ -468,6 +500,7 @@ Primary expressions
    "text"
    name
    name[index]
+   name(arguments)
    move name
    alloc(1024)
    bitpack(Flags, 0b1010, 0b11)
@@ -483,24 +516,28 @@ From **highest** to **lowest** binding:
 +-------+-----------------------------------------+---------------+
 | Level | Operators                               | Associativity |
 +=======+=========================================+===============+
-| 1     | primary, parentheses                    | —             |
+| 1     | primary, parentheses, calls             | —             |
 +-------+-----------------------------------------+---------------+
-| 2     | ``*`` ``/`` ``%``                       | left          |
+| 2     | ``-`` ``!`` ``~`` (prefix)               | right         |
 +-------+-----------------------------------------+---------------+
-| 3     | ``+`` ``-``                             | left          |
+| 3     | ``*`` ``/`` ``%``                       | left          |
 +-------+-----------------------------------------+---------------+
-| 4     | ``<<`` ``>>``                           | left          |
+| 4     | ``+`` ``-``                             | left          |
 +-------+-----------------------------------------+---------------+
-| 5     | ``&``                                   | left          |
+| 5     | ``<<`` ``>>``                           | left          |
 +-------+-----------------------------------------+---------------+
-| 6     | ``^``                                   | left          |
+| 6     | ``&``                                   | left          |
 +-------+-----------------------------------------+---------------+
-| 7     | ``\|``                                  | left          |
+| 7     | ``^``                                   | left          |
 +-------+-----------------------------------------+---------------+
-| 8     | ``==`` ``!=`` ``<`` ``<=`` ``>`` ``>=`` | left          |
+| 8     | ``\|``                                  | left          |
++-------+-----------------------------------------+---------------+
+| 9     | ``==`` ``!=`` ``<`` ``<=`` ``>`` ``>=`` | left          |
 +-------+-----------------------------------------+---------------+
 
 Comparisons are ordinary binary operators returning ``0`` or ``1``. There is no short-circuit ``&&``/``||``.
+
+The prefix operators are arithmetic negation (``-x``), logical NOT (``!x``, yielding ``0`` or ``1``), and bitwise NOT (``~x``).
 
 .. _builtins:
 
@@ -546,7 +583,9 @@ Special statement-only forms:
 
 ``sys_write`` is **not** an expression builtin; it can only be used as a statement. The socket builtins, ``argc``, ``argv``, ``rdtsc``, and the file builtins are expression builtins. ``sys_open``, ``sys_read``, ``sys_close``, and ``sys_run`` may also be used in statement position; their result is then discarded.
 
-Any other ``name(...)`` in statement position is rejected as ``unknown function``. There is no user-function call syntax.
+Any other ``name(...)`` in statement position is resolved as a user-defined function call. If no function with that name exists, it is rejected as ``unknown function``. Calls to user functions are also valid expressions, as shown in `§1 <1-program-structure>`_.
+
+Builtins are distinct from user functions: a builtin name always wins, and a user function cannot shadow one.
 
 .. _8-scoping-and-shadowing:
 
@@ -585,7 +624,7 @@ where ``<message>`` usually begins with ``line N:``. Examples:
    line 6: use of moved 'buf'
    line 6: arena pointer 'p' out of scope
    line 3: alloc outside arena
-   line 1: parameters are not supported
+   line 12: function 'add' expects 2 argument(s), got 1
    line 1: unknown type 'f32'
    line 1: expected expression
    line 1: undeclared 'x'
@@ -636,19 +675,17 @@ The bytes written are ``BE EF 2A 00`` on a little-endian host: the big-endian bi
 
 These are real behaviours of the current compiler, not bugs in the documentation:
 
-1. **No user function parameters, calls, or recursion.** Only ``main`` runs. Additional functions are emitted but unreachable.
-2. **No general structs or arrays.** ``bitstruct`` packs bits into one integer; it is not a memory layout with fields.
-3. **Native pointer indexing is a byte offset; VM indexing is element-scaled.** In native code, ``ptr<u32> p; p[1]`` is ``base + 1``. The bytecode VM computes ``base + 1 * 4``. Element size controls access width in both; only the native backend uses a byte stride.
-4. **No unary operators** ``-``, ``!``, or ``~``. Use ``0 - x`` for negation and comparisons for logical negation.
-5. **No ``&&`` or ``||``.** Use nested ``if`` or bitwise operators with 0/1 values.
-6. **Signed comparisons, unsigned division.** Comparisons use ``setl``/``setg``; division/modulo use ``div`` (unsigned).
-7. **No casts.** Type names guide width/endian only; values are not converted.
-8. **No character literals, floats, or strings as first-class values.** A string is the address of its bytes.
-9. **No ``break``/``continue``/``for``.**
-10. **No ``else if``.** Use a nested block.
-11. **No module system or globals.**
-12. **Register bindings are physical and unsafe.** The backend does not preserve bound registers across helper calls. Prefer callee-saved registers (``rbx``, ``r12``–``r15``) for values that must survive syscalls.
-13. **Bytecode backend is a subset.** See `11-EVM-BYTECODE.md <11-EVM-BYTECODE.rst>`_.
+1. **No general structs or arrays.** ``bitstruct`` packs bits into one integer; it is not a memory layout with fields.
+2. **Native pointer indexing is a byte offset; VM indexing is element-scaled.** In native code, ``ptr<u32> p; p[1]`` is ``base + 1``. The bytecode VM computes ``base + 1 * 4``. Element size controls access width in both; only the native backend uses a byte stride.
+3. **No ``&&`` or ``||``.** Use nested ``if`` or bitwise operators with 0/1 values.
+4. **Signed comparisons, unsigned division.** Comparisons use ``setl``/``setg``; division/modulo use ``div`` (unsigned).
+5. **No casts.** Type names guide width/endian only; values are not converted.
+6. **No character literals, floats, or strings as first-class values.** A string is the address of its bytes.
+7. **No ``break``/``continue``/``for``.**
+8. **No ``else if``.** Use a nested block.
+9. **No module system or globals.**
+10. **Register bindings are physical and unsafe.** The backend does not preserve bound registers across helper calls. Prefer callee-saved registers (``rbx``, ``r12``–``r15``) for values that must survive syscalls.
+11. **Bytecode backend is a subset.** It supports unary operators and straight-line user-function calls, but no ``if``/``while``, so recursive calls cannot terminate there. See `11-EVM-BYTECODE.md <11-EVM-BYTECODE.rst>`_.
 
 .. _12-next:
 

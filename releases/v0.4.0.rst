@@ -1,0 +1,43 @@
+========
+v0.4.0
+========
+
+Added
+-----
+
+- User-defined functions with typed parameters and real calls: ``fn add(a: u64, b: u64) -> u64 { ret a + b; }``. Calls work as expressions (``let x: u64 = add(10, 20);``), as statements (``add(x, y);``), and recursively (``fib``/``fact``). The ``-> type`` clause is optional for procedures, ``ret;`` returns ``0``, and falling off the end returns ``0``.
+- Argument passing and return values across every native code generator and the bytecode backend:
+  - x86-64 System V on ``x86_64-linux``/``x86_64-freestanding``: ``rdi``, ``rsi``, ``rdx``, ``rcx``, ``r8``, ``r9``, then stack arguments; result in ``rax``.
+  - Microsoft x64 on ``win64``: ``rcx``, ``rdx``, ``r8``, ``r9``, 32-byte shadow space, then stack arguments; result in ``rax``.
+  - ``win32`` and ``x86_32``: 32-bit stack-passed arguments (cdecl order); result in ``eax``.
+  - ``arm32``: AAPCS ``r0``-``r3``, then the stack; result in ``r0``.
+  - ``riscv64``: ``a0``-``a7``, then the stack; result in ``a0``.
+  - ``mips32``/``mips64``: ``$a0``-``$a3``, then the stack; result in ``$v0``.
+  - ``ppc32``/``ppc64``: ``r3``-``r10``, then the stack; result in ``r3``.
+  - ``x86_16``: 16-bit stack words; result in ``ax``.
+- Callee prologues materialize parameters into ordinary analyzer slots, so parameters behave exactly like locals: they can be reassigned, indexed, moved, passed to helpers, and used inside arenas and sessions.
+- Unary operators ``-x`` (arithmetic negation), ``!x`` (logical NOT, yielding ``0`` or ``1``), and ``~x`` (bitwise NOT) in the lexer, parser, analyzer, all native backends, and the bytecode backend.
+- Bytecode call support: ``OP_CALL`` (entry pc, argument base, argument count, destination slot), ``OP_FRET``, and ``OP_NEG``/``OP_NOT``/``OP_BNOT``. The VM snapshots the slot file per call, restores it on return, and caps call depth at 64 frames. Forward calls and recursion are resolved by patching entry points after all functions are emitted.
+- Native E// build system: ``essc build`` (or ``essc build -f <file.ess>``) interprets ``build.ess`` through ``src/build.c`` / ``src/build.h`` and executes the resulting manifest. Build builtins: ``build_exe(name, src_path)``, ``build_target(target_triple)``, ``build_out_dir(dir)`` (default ``"build"``), ``build_opt(flag)``, and ``build_run(cmd)``.
+- ``examples/project_demo/``: a multi-file project with ``build.ess``, ``main.ess``, and ``math_utils.ess`` (attached with ``use "math_utils.ess";``) that builds and runs with one command.
+- ``examples/fn_calls_test.ess``: parameters, nested calls, recursive ``fib``/``fact``, pointer parameters, and the unary operators.
+- Makefile coverage: a function-call test in ``make test`` and a new ``test-build-sys`` target that runs ``essc build`` on the demo project.
+- GitHub Actions workflows for multi-platform builds and nightly release deployment.
+
+Changed
+-------
+
+- The source tree moved into ``src/frontend/`` (lexer, parser, AST, analyzer), ``src/codegen/`` (all backends), ``src/platform/`` (OS/firmware layers and toolchain), and ``src/vm/`` (bytecode, interpreter, ``essvm``); ``main.c``, ``build.c``, ``target.*``, and ``common.*`` stay at the top level.
+- The analyzer now opens every function with a parameter scope, allocates parameter slots first, and sizes the prologue from the slot high-water mark so nested scopes, arenas, sessions, and parameters cannot alias a frame location.
+- The parser accepts parameter lists and an optional return type, builds call expressions for any identifier followed by ``(``, and parses prefix ``-``/``!``/``~`` at a precedence level above multiplication.
+- The bytecode backend emits ``main`` first at pc 0, emits the remaining functions after it, and records call fixups; ``ret`` in a non-main function becomes ``OP_FRET``.
+- The existing CLI surface is unchanged and still accepts ``--target=<name>``, ``--endian=little|big``, ``--org=<addr>``, ``--boot``, ``--emit-asm``, ``--emit-bytecode``, ``--vm``, and ``-o <path>``; ``essc build [-f build.ess]`` is the new subcommand. The full target matrix remains ``x86_64-linux``, ``x86_64-freestanding``, ``x86_32``, ``x86_16``, ``arm32``, ``riscv64``, ``win32``, ``win64``, ``mips32``, ``mips64``, ``ppc32``, and ``ppc64``.
+- Memory and byte-order primitives continue to compose with calls: ``arena``/``session`` storage, ``move`` ownership, ``@high``-only ``str``/``vec<T>``, ``be_*``/``le_*`` scalar and pointer types, and ``@endian(big|little)`` bitstructs are preserved when values cross a call boundary because parameters are materialized as normal slots.
+- ``docs/03-SYNTAX-AND-TYPES.rst`` now documents the function grammar, calls, recursion, ``ret;``, unary precedence, and the updated limitations; ``README.md`` documents ``essc build`` and updates the release badge to ``0.4.0``.
+
+Removed
+-------
+
+- ``examples/ps2_hello.ess``.
+- The parser restriction ``parameters are not supported``.
+- Two entries from the documented limitations: no user-defined function parameters/calls/recursion, and no unary ``-``/``!``/``~``.

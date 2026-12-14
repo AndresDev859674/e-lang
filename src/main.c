@@ -1,5 +1,6 @@
 #include "analyzer.h"
 #include "ast.h"
+#include "build.h"
 #include "bytecode.h"
 #include "codegen_bytecode.h"
 #include "codegen_mips.h"
@@ -23,7 +24,8 @@ static void usage(FILE *stream)
             "usage: essc <input.ess> [-o output] "
             "[--target=x86_64-linux|x86_64-freestanding|x86_32|x86_16|arm32|riscv64|win32|win64|mips32|mips64|ppc32|ppc64] "
             "[--endian=little|big] [--org=addr] [--boot] "
-            "[--emit-asm | --emit-bytecode | --vm]\n");
+            "[--emit-asm | --emit-bytecode | --vm]\n"
+            "       essc build [-f build.ess]\n");
 }
 
 static char *read_source(const char *path, size_t *out_length)
@@ -103,6 +105,10 @@ int main(int argc, char **argv)
     Program *program = NULL;
     FILE *asm_file;
     int linked;
+
+    if (argc >= 2 && strcmp(argv[1], "build") == 0) {
+        return build_run(argv[0], argc - 2, argv + 2);
+    }
 
     for (i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {

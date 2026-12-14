@@ -33,6 +33,13 @@ void ast_add_function(Program *program, Function function)
     program->functions[program->function_count++] = function;
 }
 
+void ast_add_param(Function *function, Param param)
+{
+    function->params = (Param *)ess_realloc(
+        function->params, (function->param_count + 1) * sizeof(*function->params));
+    function->params[function->param_count++] = param;
+}
+
 void ast_add_bitstruct(Program *program, BitStruct layout)
 {
     program->bitstructs = (BitStruct *)ess_realloc(
@@ -118,7 +125,8 @@ static void ast_free_expr(Expr *expr)
     free(expr->field);
     if (expr->kind == EXPR_IDENT || expr->kind == EXPR_INDEX ||
         expr->kind == EXPR_MOVE || expr->kind == EXPR_BITPACK ||
-        expr->kind == EXPR_FIELD || expr->kind == EXPR_BUILTIN) {
+        expr->kind == EXPR_FIELD || expr->kind == EXPR_BUILTIN ||
+        expr->kind == EXPR_CALL) {
         free(expr->name);
     }
 }
@@ -157,6 +165,10 @@ static void ast_free_function(Function *function)
 {
     size_t i;
     free(function->name);
+    for (i = 0; i < function->param_count; ++i) {
+        free(function->params[i].name);
+    }
+    free(function->params);
     for (i = 0; i < function->body_count; ++i) {
         ast_free_stmt(&function->body[i]);
     }
