@@ -316,32 +316,40 @@ The commonly quoted “~14 ms” and “12 KB self-hosted compiler” are theref
 ```text
 .
 ├── src/                     # E//C bootstrap: strict C99 reference compiler
-│   ├── lexer.c              # tokens, literals, comments
-│   ├── parser.c             # grammar, types, statements, @endian
-│   ├── analyzer.c           # symbols, scopes, arenas, moves, arity
-│   ├── codegen_x86_64.c     # x86-64 NASM backend (Linux + freestanding)
-│   ├── codegen_x86_32.c     # x86-32 NASM backend
-│   ├── codegen_x86_16.c     # 16-bit real-mode flat-binary backend
-│   ├── codegen_arm32.c      # ARMv7 GNU-as backend
-│   ├── codegen_riscv64.c    # RISC-V 64 GNU-as backend
-│   ├── codegen_mips.c       # MIPS32 + MIPS64 GNU-as backend
-│   ├── codegen_ppc.c        # PowerPC32 + PowerPC64 GNU-as backend
-│   ├── codegen_bytecode.c   # portable bytecode backend
-│   ├── bytecode.c           # .essb reader/writer
-│   ├── vm.c                 # E//VM interpreter
+│   ├── main.c               # CLI and pipeline
+│   ├── common.c             # shared allocation, containers, diagnostics
 │   ├── target.c             # --target table and register validation data
-│   ├── platform.c           # runtime platform-layer dispatcher
-│   ├── platform_linux.c     # Linux x86-64 ABI and syscall helpers
-│   ├── platform_freestanding.c # x86-64 halt loop + static arena
-│   ├── platform_x86_32.c    # int 0x80 syscall layer
-│   ├── platform_x86_16.c    # BIOS teletype + flat binary layout
-│   ├── platform_arm32.c     # PL011 UART + linker setup
-│   ├── platform_riscv64.c   # NS16550 UART + linker setup
-│   ├── platform_win32.c     # Windows PE32 kernel32 (stdcall)
-│   ├── platform_win64.c     # Windows PE64 kernel32 (Microsoft x64)
-│   ├── platform_mips.c      # Linux MIPS32 + MIPS64
-│   ├── platform_ppc.c       # Linux PowerPC32 + PowerPC64
-│   └── main.c               # CLI and pipeline
+│   ├── frontend/            # source text to analyzed AST
+│   │   ├── lexer.c          # tokens, literals, comments
+│   │   ├── parser.c         # grammar, types, statements, @endian
+│   │   ├── ast.c            # AST construction and teardown
+│   │   └── analyzer.c       # symbols, scopes, arenas, moves, arity
+│   ├── codegen/             # analyzed AST to assembly or bytecode
+│   │   ├── codegen_x86_64.c # x86-64 NASM backend (Linux + freestanding)
+│   │   ├── codegen_x86_32.c # x86-32 NASM backend
+│   │   ├── codegen_x86_16.c # 16-bit real-mode flat-binary backend
+│   │   ├── codegen_arm32.c  # ARMv7 GNU-as backend
+│   │   ├── codegen_riscv64.c # RISC-V 64 GNU-as backend
+│   │   ├── codegen_mips.c   # MIPS32 + MIPS64 GNU-as backend
+│   │   ├── codegen_ppc.c    # PowerPC32 + PowerPC64 GNU-as backend
+│   │   └── codegen_bytecode.c # portable bytecode backend
+│   ├── platform/            # OS, firmware, and assembler/linker layers
+│   │   ├── platform.c       # runtime platform-layer dispatcher
+│   │   ├── platform_linux.c # Linux x86-64 ABI and syscall helpers
+│   │   ├── platform_freestanding.c # x86-64 halt loop + static arena
+│   │   ├── platform_x86_32.c # int 0x80 syscall layer
+│   │   ├── platform_x86_16.c # BIOS teletype + flat binary layout
+│   │   ├── platform_arm32.c # PL011 UART + linker setup
+│   │   ├── platform_riscv64.c # NS16550 UART + linker setup
+│   │   ├── platform_win32.c # Windows PE32 kernel32 (stdcall)
+│   │   ├── platform_win64.c # Windows PE64 kernel32 (Microsoft x64)
+│   │   ├── platform_mips.c # Linux MIPS32 + MIPS64
+│   │   ├── platform_ppc.c  # Linux PowerPC32 + PowerPC64
+│   │   └── toolchain.c     # assembler/linker discovery and invocation
+│   └── vm/                  # portable bytecode execution
+│       ├── bytecode.c       # .essb reader/writer
+│       ├── vm.c             # E//VM interpreter
+│       └── essvm.c          # standalone VM entry point
 ├── src_ess/essc.ess         # self-hosted bootstrap compiler written in E//
 ├── examples/                # apps, hardware, network, and negative examples
 ├── tests/                   # negative tests and the TCP test client

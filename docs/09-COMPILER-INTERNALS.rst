@@ -15,15 +15,15 @@ This chapter describes the reference compiler in ``src/``: what each stage does,
 
    .ess source
       │
-      ├─ lexer_tokenize()      src/lexer.c       bytes → TokenList
+      ├─ lexer_tokenize()      src/frontend/lexer.c       bytes → TokenList
       │
-      ├─ parser_parse()        src/parser.c      TokenList → Program AST
+      ├─ parser_parse()        src/frontend/parser.c      TokenList → Program AST
       │
-      ├─ analyzer_analyze()    src/analyzer.c    names, slots, types, ownership
+      ├─ analyzer_analyze()    src/frontend/analyzer.c    names, slots, types, ownership
       │
-      ├─ codegen_x86_64()      src/codegen_x86_64.c  → NASM → nasm → ld → ELF
+      ├─ codegen_x86_64()      src/codegen/codegen_x86_64.c  → NASM → nasm → ld → ELF
       │
-      └─ codegen_bytecode()    src/codegen_bytecode.c → Bytecode → .essb / VM
+      └─ codegen_bytecode()    src/codegen/codegen_bytecode.c → Bytecode → .essb / VM
 
 ``src/main.c`` owns the pipeline. It validates the ``.ess`` suffix, reads the whole file into memory, runs the stages in order, and cleans up on any failure. There is no intermediate object cache and no incremental build; every invocation recompiles from source.
 
@@ -382,7 +382,7 @@ The native path writes ``<output>.asm``, assembles it, links an ELF, and deletes
 
    nasm -f elf64 <output>.asm -o <output>.o && ld <output>.o -o <output>
 
-``platform_assemble_and_link()`` in ``src/platform_linux.c`` builds this command with ``snprintf`` into a 1024-byte buffer and runs it with ``system()``. Paths containing shell metacharacters inside the double quotes would be interpreted by the shell; this is a known limitation of the bootstrap implementation. On failure, the generated ``.asm`` is kept and its path is printed.
+``platform_assemble_and_link()`` in ``src/platform/platform_linux.c`` builds this command with ``snprintf`` into a 1024-byte buffer and runs it with ``system()``. Paths containing shell metacharacters inside the double quotes would be interpreted by the shell; this is a known limitation of the bootstrap implementation. On failure, the generated ``.asm`` is kept and its path is printed.
 
 With ``--emit-asm``, the ``.asm`` file is retained after a successful link. With ``--emit-bytecode``, no assembler is invoked; the output is ``.essb`` by default. With ``--vm``, the bytecode runs in-process and the process exit status is the VM's ``main`` return value.
 
@@ -443,7 +443,7 @@ There is no warning system. Unused variables, implicit widening, impossible cond
    $ make test-endian
    $ make clean
 
-``CFLAGS`` is fixed to ``-std=c99 -Wall -Wextra -pedantic``. ``essc`` is built from every ``src/*.c`` except ``essvm.c``; ``essvm`` links only ``essvm.c``, ``vm.c``, ``bytecode.c``, and ``common.c``. The VM therefore cannot depend on the compiler front end.
+``CFLAGS`` is fixed to ``-std=c99 -Wall -Wextra -pedantic``. Sources are organized as ``src/*.c`` (entry point, target table, shared utilities) plus the ``frontend/``, ``codegen/``, ``platform/``, and ``vm/`` subdirectories; the Makefile adds each directory to the include path. ``essc`` is built from every source except ``src/vm/essvm.c``; ``essvm`` links only ``src/vm/essvm.c``, ``src/vm/vm.c``, ``src/vm/bytecode.c``, and ``src/common.c``. Object files under ``build/`` mirror this layout. The VM therefore cannot depend on the compiler front end.
 
 The test targets are shell-driven. They compile examples, compare stdout, compare exact bytes with ``cmp``, check rejection messages, run the self-hosted compiler, and exercise the TCP server with a Python client. There is no unit-test framework.
 
