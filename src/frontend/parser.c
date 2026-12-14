@@ -67,7 +67,8 @@ static void free_expr(Expr *expr)
     free(expr->field);
     if (expr->kind == EXPR_IDENT || expr->kind == EXPR_INDEX ||
         expr->kind == EXPR_MOVE || expr->kind == EXPR_BITPACK ||
-        expr->kind == EXPR_FIELD || expr->kind == EXPR_BUILTIN) {
+        expr->kind == EXPR_FIELD || expr->kind == EXPR_BUILTIN ||
+        expr->kind == EXPR_CALL) {
         free(expr->name);
     }
 }
@@ -423,6 +424,35 @@ static int parse_primary(Parser *p, Expr *out)
             }
             return 1;
         }
+        if (p->pos + 1 < p->count && p->tokens[p->pos + 1].kind == TOK_LPAREN) {
+            /* Call to a user-defined function: the analyzer resolves the name
+             * and checks the argument count against the declaration. */
+            ++p->pos; /* name */
+            ++p->pos; /* '(' */
+            out->kind = EXPR_CALL;
+            out->name = ess_strndup(token->text, strlen(token->text));
+            if (peek(p)->kind != TOK_RPAREN) {
+                for (;;) {
+                    Expr *arg = (Expr *)ess_malloc(sizeof(*arg));
+                    if (!parse_expr(p, arg)) {
+                        free_expr(arg);
+                        free(arg);
+                        free_expr(out);
+                        return 0;
+                    }
+                    add_call_arg(out, arg);
+                    if (peek(p)->kind != TOK_COMMA) {
+                        break;
+                    }
+                    ++p->pos;
+                }
+            }
+            if (!expect(p, TOK_RPAREN, "')' after call arguments", NULL)) {
+                free_expr(out);
+                return 0;
+            }
+            return 1;
+        }
         out->kind = EXPR_IDENT;
         out->name = ess_strndup(token->text, strlen(token->text));
         ++p->pos;
@@ -558,9 +588,35 @@ static int comparison_op(TokenKind kind, int *out)
     }
 }
 
+static int parse_unary(Parser *p, Expr *out)
+{
+    const Token *token = peek(p);
+
+    if (token->kind == TOK_MINUS || token->kind == TOK_BANG ||
+        token->kind == TOK_TILDE) {
+        int op = token->kind == TOK_MINUS ? UNOP_NEG
+               : (token->kind == TOK_BANG ? UNOP_NOT : UNOP_BNOT);
+        Expr *operand = (Expr *)ess_malloc(sizeof(*operand));
+
+        ++p->pos;
+        if (!parse_unary(p, operand)) {
+            free(operand);
+            return 0;
+        }
+        memset(out, 0, sizeof(*out));
+        out->kind = EXPR_UNARY;
+        out->op = op;
+        out->line = token->line;
+        out->arena_id = -1;
+        out->sub = operand;
+        return 1;
+    }
+    return parse_primary(p, out);
+}
+
 static int parse_mul(Parser *p, Expr *out)
 {
-    return binary_level(p, out, parse_primary, mul_op);
+    return binary_level(p, out, parse_unary, mul_op);
 }
 
 static int parse_add(Parser *p, Expr *out)
@@ -1036,6 +1092,14 @@ static int parse_stmt(Parser *p, Stmt *out)
     if (token->kind == TOK_RET) {
         ++p->pos;
         out->kind = STMT_RET;
+        if (peek(p)->kind == TOK_SEMI) {
+            memset(&out->value, 0, sizeof(out->value));
+            out->value.kind = EXPR_INT;
+            out->value.line = token->line;
+            out->value.arena_id = -1;
+            ++p->pos;
+            return 1;
+        }
         if (!parse_expr(p, &out->value) || !expect(p, TOK_SEMI, "';'", NULL)) {
             goto stmt_error;
         }
@@ -1303,17 +1367,42 @@ static int parse_function(Parser *p, int mode)
     if (!expect(p, TOK_LPAREN, "'('", NULL)) {
         goto function_error;
     }
-    if (peek(p)->kind != TOK_RPAREN) {
-        set_error(p, "line %d: parameters are not supported", peek(p)->line);
+    while (peek(p)->kind != TOK_RPAREN) {
+        Param param;
+        const Token *param_name;
+        memset(&param, 0, sizeof(param));
+        if (!expect(p, TOK_IDENT, "parameter name", &param_name)) {
+            goto function_error;
+        }
+        param.name = ess_strndup(param_name->text, strlen(param_name->text));
+        if (!expect(p, TOK_COLON, "':' after parameter name", NULL) ||
+            !parse_type_full(p, &param.type, &param.width, &param.endian,
+                             &elem_type, &elem_width)) {
+            free(param.name);
+            goto function_error;
+        }
+        ast_add_param(&function, param);
+        if (peek(p)->kind == TOK_COMMA) {
+            ++p->pos;
+            continue;
+        }
+        break;
+    }
+    if (!expect(p, TOK_RPAREN, "')' after parameters", NULL)) {
         goto function_error;
     }
-    ++p->pos;
-    if (!expect(p, TOK_ARROW, "'->'", NULL)) {
-        goto function_error;
-    }
-    if (!parse_type_full(p, &function.return_type, &width, &endian,
-                         &elem_type, &elem_width)) {
-        goto function_error;
+    /* A missing "-> type" declares a procedure; it still returns u64 0. */
+    function.return_type = TYPE_U64;
+    function.return_width = 64;
+    function.return_endian = ENDIAN_DEFAULT;
+    if (peek(p)->kind == TOK_ARROW) {
+        ++p->pos;
+        if (!parse_type_full(p, &function.return_type, &width, &endian,
+                             &elem_type, &elem_width)) {
+            goto function_error;
+        }
+        function.return_width = width;
+        function.return_endian = endian;
     }
     if (function.return_type == TYPE_INVALID) {
         goto function_error;
@@ -1337,6 +1426,10 @@ static int parse_function(Parser *p, int mode)
     return 1;
 
 function_error:
+    for (i = 0; i < function.param_count; ++i) {
+        free(function.params[i].name);
+    }
+    free(function.params);
     for (i = 0; i < function.body_count; ++i) {
         free_stmt_content(&function.body[i]);
     }

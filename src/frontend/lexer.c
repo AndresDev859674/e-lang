@@ -322,6 +322,8 @@ int lexer_tokenize(const char *source, TokenList *out, char *err, size_t err_siz
         case '&': token.kind = TOK_AMP; break;
         case '|': token.kind = TOK_PIPE; break;
         case '^': token.kind = TOK_CARET; break;
+        case '!': token.kind = TOK_BANG; break;
+        case '~': token.kind = TOK_TILDE; break;
         case '@': token.kind = TOK_AT; break;
         case '.': token.kind = TOK_DOT; break;
         default:
@@ -399,6 +401,8 @@ const char *token_kind_name(TokenKind kind)
     case TOK_AMP: return "'&'";
     case TOK_PIPE: return "'|'";
     case TOK_CARET: return "'^'";
+    case TOK_BANG: return "'!'";
+    case TOK_TILDE: return "'~'";
     case TOK_SHL: return "'<<'";
     case TOK_SHR: return "'>>'";
     case TOK_AT: return "'@'";

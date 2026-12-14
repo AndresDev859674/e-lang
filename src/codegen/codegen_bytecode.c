@@ -9,11 +9,23 @@
 #define BC_TMP_BASE   168
 #define BC_TMP_MAX    248
 #define BC_MAX_REGS   40
+#define BC_MAX_ENTRIES 256
+#define BC_MAX_FIXUPS  1024
 
 static int is_add_or_sub(int op)
 {
     return op == BINOP_ADD || op == BINOP_SUB;
 }
+
+typedef struct {
+    const char *name;
+    size_t pc;
+} BCEntry;
+
+typedef struct {
+    size_t instr;
+    const char *name;
+} BCFixup;
 
 typedef struct {
     Bytecode *bc;
@@ -22,6 +34,11 @@ typedef struct {
     char *reg_names[BC_MAX_REGS];
     long long reg_slots[BC_MAX_REGS];
     int overflow;
+    const char *current_fn;
+    BCEntry entries[BC_MAX_ENTRIES];
+    size_t entry_count;
+    BCFixup fixups[BC_MAX_FIXUPS];
+    size_t fixup_count;
 } Ctx;
 
 static long long tmp_alloc(Ctx *ctx)
@@ -64,6 +81,45 @@ static long long expr_base(Ctx *ctx, const Expr *expr)
         return reg_slot(ctx, expr->reg_name);
     }
     return (long long)expr->slot;
+}
+
+static void record_entry(Ctx *ctx, const char *name, size_t pc)
+{
+    if (ctx->entry_count < BC_MAX_ENTRIES) {
+        ctx->entries[ctx->entry_count].name = name;
+        ctx->entries[ctx->entry_count].pc = pc;
+        ++ctx->entry_count;
+    }
+}
+
+static size_t entry_pc(const Ctx *ctx, const char *name)
+{
+    size_t i;
+    for (i = 0; i < ctx->entry_count; ++i) {
+        if (strcmp(ctx->entries[i].name, name) == 0) {
+            return ctx->entries[i].pc;
+        }
+    }
+    return (size_t)-1;
+}
+
+static void record_fixup(Ctx *ctx, size_t instr, const char *name)
+{
+    if (ctx->fixup_count < BC_MAX_FIXUPS) {
+        ctx->fixups[ctx->fixup_count].instr = instr;
+        ctx->fixups[ctx->fixup_count].name = name;
+        ++ctx->fixup_count;
+    }
+}
+
+/* Emits OP_CALL for a user function whose entry pc is patched once every
+ * function has been emitted. Arguments are already in contiguous temp slots. */
+static void emit_call(Ctx *ctx, const char *name, long long arg_base,
+                      long long arg_count, long long dest)
+{
+    size_t instr = ctx->bc->count;
+    bytecode_emit(ctx->bc, OP_CALL, 0, arg_base, arg_count, dest);
+    record_fixup(ctx, instr, name);
 }
 
 static int emit_expr(Ctx *ctx, const Expr *expr, long long dst,
@@ -135,6 +191,32 @@ static int emit_expr(Ctx *ctx, const Expr *expr, long long dst,
     case EXPR_FIELD:
         snprintf(err, err_size, "bytecode: session fields not supported");
         return 0;
+
+    case EXPR_UNARY:
+        if (!emit_expr(ctx, expr->sub, dst, err, err_size)) return 0;
+        bytecode_emit(bc,
+                      expr->op == UNOP_NEG ? OP_NEG :
+                      (expr->op == UNOP_NOT ? OP_NOT : OP_BNOT),
+                      dst, dst, 0, 0);
+        break;
+
+    case EXPR_CALL: {
+        long long base = BC_TMP_BASE + ctx->tmp_top;
+        size_t i;
+        for (i = 0; i < expr->arg_count; ++i) {
+            long long arg = tmp_alloc(ctx);
+            if (!emit_expr(ctx, expr->args[i], arg, err, err_size)) return 0;
+        }
+        if (ctx->overflow) {
+            snprintf(err, err_size, "too many bytecode temporaries");
+            return 0;
+        }
+        emit_call(ctx, expr->name, base, (long long)expr->arg_count, dst);
+        for (i = expr->arg_count; i > 0; --i) {
+            tmp_free(ctx, base + (long long)i - 1);
+        }
+        break;
+    }
 
     case EXPR_BITPACK: {
         const BitStruct *layout = expr->layout;
@@ -245,6 +327,28 @@ static int emit_stmt(Ctx *ctx, const Stmt *stmt, char *err, size_t err_size)
     }
 
     case STMT_CALL:
+        if (stmt->user_call) {
+            long long base = BC_TMP_BASE + ctx->tmp_top;
+            long long dest;
+            size_t a;
+            for (a = 0; a < stmt->arg_count; ++a) {
+                long long arg = tmp_alloc(ctx);
+                if (!emit_expr(ctx, &stmt->args[a], arg, err, err_size)) {
+                    return 0;
+                }
+            }
+            if (ctx->overflow) {
+                snprintf(err, err_size, "too many bytecode temporaries");
+                return 0;
+            }
+            dest = tmp_alloc(ctx);
+            emit_call(ctx, stmt->name, base, (long long)stmt->arg_count, dest);
+            tmp_free(ctx, dest);
+            for (a = stmt->arg_count; a > 0; --a) {
+                tmp_free(ctx, base + (long long)a - 1);
+            }
+            return 1;
+        }
         if (strcmp(stmt->name, "send_buffer") == 0) {
             bytecode_emit(bc, OP_NOP, 0, 0, 0, 0); /* ownership sink */
             return 1;
@@ -273,7 +377,9 @@ static int emit_stmt(Ctx *ctx, const Stmt *stmt, char *err, size_t err_size)
         long long value = tmp_alloc(ctx);
         int ok = emit_expr(ctx, &stmt->value, value, err, err_size);
         if (ok) {
-            bytecode_emit(bc, OP_RET, value, 0, 0, 0);
+            int is_main = ctx->current_fn != NULL &&
+                          strcmp(ctx->current_fn, "main") == 0;
+            bytecode_emit(bc, is_main ? OP_RET : OP_FRET, value, 0, 0, 0);
         }
         tmp_free(ctx, value);
         return ok;
@@ -346,11 +452,54 @@ int codegen_bytecode(Bytecode *out, const Program *program,
         snprintf(err, err_size, "no 'main' function");
         return 0;
     }
+
+    /* main runs at pc 0; every other function is emitted after it. Calls are
+     * patched once all entry points are known, so forward calls and recursion
+     * both resolve. */
+    ctx.current_fn = main_fn->name;
+    record_entry(&ctx, main_fn->name, out->count);
     for (i = 0; i < main_fn->body_count; ++i) {
         if (!emit_stmt(&ctx, &main_fn->body[i], err, err_size)) {
             return 0;
         }
     }
+    {
+        long long zero = tmp_alloc(&ctx);
+        bytecode_emit(out, OP_CONST, 0, zero, 0, 0);
+        bytecode_emit(out, OP_RET, zero, 0, 0, 0);
+        tmp_free(&ctx, zero);
+    }
+
+    for (i = 0; i < program->function_count; ++i) {
+        const Function *fn = &program->functions[i];
+        size_t s;
+        long long zero;
+        if (fn == main_fn) {
+            continue;
+        }
+        ctx.current_fn = fn->name;
+        record_entry(&ctx, fn->name, out->count);
+        for (s = 0; s < fn->body_count; ++s) {
+            if (!emit_stmt(&ctx, &fn->body[s], err, err_size)) {
+                return 0;
+            }
+        }
+        zero = tmp_alloc(&ctx);
+        bytecode_emit(out, OP_CONST, 0, zero, 0, 0);
+        bytecode_emit(out, OP_FRET, zero, 0, 0, 0);
+        tmp_free(&ctx, zero);
+    }
+
+    for (i = 0; i < ctx.fixup_count; ++i) {
+        size_t pc = entry_pc(&ctx, ctx.fixups[i].name);
+        if (pc == (size_t)-1) {
+            snprintf(err, err_size, "bytecode: unknown function '%s'",
+                     ctx.fixups[i].name);
+            return 0;
+        }
+        out->code[ctx.fixups[i].instr].a = (long long)pc;
+    }
+
     bytecode_emit(out, OP_HALT, 0, 0, 0, 0);
     return 1;
 }

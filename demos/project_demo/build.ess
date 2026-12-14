@@ -1,0 +1,10 @@
+// Native E// build script. Run with `essc build` from this directory or
+// `essc build -f examples/project_demo/build.ess` from the repository root.
+
+fn main() -> u64 {
+    build_out_dir("build");
+    build_exe("project_demo", "main.ess");
+    build_opt("--emit-asm");
+    build_run("./build/project_demo");
+    ret 0;
+}

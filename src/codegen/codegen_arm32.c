@@ -1,8 +1,10 @@
 #include "codegen_arm32.h"
 
+#include "common.h"
 #include "platform.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* ARM AAPCS value model: r0 is the accumulator and return value, r1/r2/r3
@@ -24,6 +26,35 @@ static size_t slot_offset(size_t slot)
 static int check_expr(const Expr *expr, char *err, size_t err_size);
 static void emit_expr(FILE *out, const Expr *expr, const char *reg);
 static void emit_branch_false(FILE *out, const Expr *cond, const char *label);
+
+/* E//-to-E// call sequence for user-defined functions. Arguments are
+ * evaluated left to right into an 8-byte-aligned outgoing area; the first
+ * four go in r0-r3 (AAPCS) and the rest stay on the stack, result in r0. */
+static void emit_user_call(FILE *out, const char *name, Expr *const *args,
+                           size_t arg_count)
+{
+    size_t frame = ((arg_count * 4 + 7) / 8) * 8;
+    size_t i;
+
+    if (frame > 0) {
+        fprintf(out, "    sub sp, sp, #%zu\n", frame);
+    }
+    for (i = 0; i < arg_count; ++i) {
+        emit_expr(out, args[i], "r0");
+        fprintf(out, "    str r0, [sp, #%zu]\n", i * 4);
+    }
+    for (i = 0; i < arg_count && i < 4; ++i) {
+        fprintf(out, "    ldr r%zu, [sp, #%zu]\n", i, i * 4);
+    }
+    for (i = 4; i < arg_count; ++i) {
+        fprintf(out, "    ldr r1, [sp, #%zu]\n", i * 4);
+        fprintf(out, "    str r1, [sp, #%zu]\n", (i - 4) * 4);
+    }
+    fprintf(out, "    bl %s\n", name);
+    if (frame > 0) {
+        fprintf(out, "    add sp, sp, #%zu\n", frame);
+    }
+}
 
 static int check_expr(const Expr *expr, char *err, size_t err_size)
 {
@@ -272,6 +303,29 @@ static void emit_expr(FILE *out, const Expr *expr, const char *reg)
         break;
     }
 
+    case EXPR_UNARY:
+        emit_expr(out, expr->sub, "r0");
+        if (expr->op == UNOP_NEG) {
+            fprintf(out, "    rsb r0, r0, #0\n");
+        } else if (expr->op == UNOP_NOT) {
+            fprintf(out, "    cmp r0, #0\n");
+            fprintf(out, "    moveq r0, #1\n");
+            fprintf(out, "    movne r0, #0\n");
+        } else {
+            fprintf(out, "    mvn r0, r0\n");
+        }
+        if (strcmp(reg, "r0") != 0) {
+            fprintf(out, "    mov %s, r0\n", reg);
+        }
+        break;
+
+    case EXPR_CALL:
+        emit_user_call(out, expr->name, expr->args, expr->arg_count);
+        if (strcmp(reg, "r0") != 0) {
+            fprintf(out, "    mov %s, r0\n", reg);
+        }
+        break;
+
     case EXPR_BITPACK: {
         const BitStruct *layout = expr->layout;
         size_t value_index = 0;
@@ -470,6 +524,18 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
 
     case STMT_CALL: {
         const char *helper = "ess_sys_write";
+        if (stmt->user_call) {
+            Expr **argv = NULL;
+            if (stmt->arg_count > 0) {
+                argv = (Expr **)ess_malloc(stmt->arg_count * sizeof(*argv));
+                for (i = 0; i < stmt->arg_count; ++i) {
+                    argv[i] = &stmt->args[i];
+                }
+            }
+            emit_user_call(out, stmt->name, argv, stmt->arg_count);
+            free(argv);
+            break;
+        }
         if (strcmp(stmt->name, "send_buffer") == 0) {
             fprintf(out, "    /* send_buffer consumed ownership */\n");
             break;
@@ -578,6 +644,16 @@ static void emit_function(FILE *out, const Function *function)
     fprintf(out, "    mov r11, sp\n");
     if (function->stack_bytes > 0) {
         fprintf(out, "    sub sp, sp, #%zu\n", function->stack_bytes);
+    }
+    /* Materialize parameters: r0-r3 first, then stack arguments above the
+     * saved frame pointer pair. */
+    for (i = 0; i < function->param_count; ++i) {
+        if (i < 4) {
+            fprintf(out, "    str r%zu, [r11, #-%zu]\n", i, slot_offset(i));
+        } else {
+            fprintf(out, "    ldr r0, [r11, #%zu]\n", 8 + i * 4);
+            fprintf(out, "    str r0, [r11, #-%zu]\n", slot_offset(i));
+        }
     }
     for (i = 0; i < function->body_count; ++i) {
         emit_stmt(out, &function->body[i]);

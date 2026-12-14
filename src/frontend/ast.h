@@ -26,6 +26,12 @@ typedef enum {
 typedef struct BitStruct BitStruct;
 
 typedef enum {
+    UNOP_NEG = 0,           /* -x */
+    UNOP_NOT,               /* !x */
+    UNOP_BNOT               /* ~x */
+} UnOp;
+
+typedef enum {
     BINOP_ADD = 0,
     BINOP_SUB,
     BINOP_MUL,
@@ -54,7 +60,9 @@ typedef enum {
     EXPR_BINARY,
     EXPR_BITPACK,
     EXPR_FIELD,            /* str.ptr, str.len, vec.len */
-    EXPR_BUILTIN           /* argc, argv, sys_open, sys_read, sys_run */
+    EXPR_BUILTIN,          /* argc, argv, sys_open, sys_read, sys_run */
+    EXPR_UNARY,            /* -x, !x, ~x */
+    EXPR_CALL              /* user-defined function call */
 } ExprKind;
 
 typedef struct Expr {
@@ -66,9 +74,9 @@ typedef struct Expr {
     struct Expr *right;         /* BINARY right */
     struct Expr **items;        /* BITPACK field values */
     size_t item_count;          /* BITPACK field values */
-    struct Expr **args;         /* BUILTIN arguments */
-    size_t arg_count;           /* BUILTIN arguments */
-    int op;                     /* BINARY: BinOp */
+    struct Expr **args;         /* BUILTIN / CALL arguments */
+    size_t arg_count;           /* BUILTIN / CALL arguments */
+    int op;                     /* BINARY: BinOp; UNARY: UnOp */
     int str_concat;             /* BINARY: string concatenation on str */
     size_t string_length;       /* EXPR_STRING: byte length */
     char *field;                /* EXPR_FIELD: field name */
@@ -124,6 +132,7 @@ struct Stmt {
     int base_is_vec;            /* INDEX_SET: base is vec<T> */
     Expr *args;                 /* CALL */
     size_t arg_count;           /* CALL */
+    int user_call;              /* CALL: resolved to a user-defined function */
     Expr *bytes;                /* RAW: literal bytes */
     size_t byte_count;          /* RAW */
     char **asm_lines;           /* ASM: verbatim NASM lines */
@@ -150,8 +159,19 @@ typedef enum {
 
 typedef struct {
     char *name;
+    EssType type;
+    int width;
+    int endian;
+} Param;
+
+typedef struct {
+    char *name;
     EssType return_type;
+    int return_width;
+    int return_endian;
     int mode;                   /* HybridMode: @low or @high */
+    Param *params;
+    size_t param_count;
     Stmt *body;
     size_t body_count;
     size_t stack_bytes;         /* prologue allocation for direct locals */
@@ -192,6 +212,7 @@ void ast_free_program(Program *program);
 
 size_t ast_add_string(Program *program, const unsigned char *bytes, size_t length);
 void ast_add_function(Program *program, Function function);
+void ast_add_param(Function *function, Param param);
 void ast_add_bitstruct(Program *program, BitStruct layout);
 const BitStruct *ast_find_bitstruct(const Program *program, const char *name);
 void ast_add_field(BitStruct *layout, BitField field);

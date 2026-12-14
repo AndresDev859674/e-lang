@@ -45,6 +45,8 @@ typedef enum {
     TOK_AMP,
     TOK_PIPE,
     TOK_CARET,
+    TOK_BANG,
+    TOK_TILDE,
     TOK_SHL,
     TOK_SHR,
     TOK_AT,

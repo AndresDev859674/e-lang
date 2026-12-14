@@ -1,8 +1,10 @@
 #include "codegen_ppc.h"
 
+#include "common.h"
 #include "platform.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* PowerPC32/PowerPC64 value model: r3 is the accumulator and return value,
@@ -81,6 +83,37 @@ static void emit_load_address(FILE *out, const char *reg, const char *sym)
 }
 
 static void emit_expr(FILE *out, const Expr *expr);   /* result in r3 */
+
+/* E//-to-E// call sequence for user-defined functions. Arguments are
+ * evaluated left to right into a 16-byte-aligned outgoing area; r3-r10 carry
+ * the first eight (PowerPC ELF ABI) and the rest stay on the stack. */
+static void emit_user_call(FILE *out, const char *name, Expr *const *args,
+                           size_t arg_count)
+{
+    size_t frame = ((arg_count * (size_t)slot_bytes + 15) / 16) * 16;
+    size_t i;
+
+    if (frame > 0) {
+        emit_sp_adjust(out, -(long long)frame);
+    }
+    for (i = 0; i < arg_count; ++i) {
+        emit_expr(out, args[i]);
+        fprintf(out, "    %s r3, %zu(r1)\n", st_op, i * (size_t)slot_bytes);
+    }
+    for (i = 0; i < arg_count && i < 8; ++i) {
+        fprintf(out, "    %s r%zu, %zu(r1)\n", ld_op, i + 3,
+                i * (size_t)slot_bytes);
+    }
+    for (i = 8; i < arg_count; ++i) {
+        fprintf(out, "    %s r11, %zu(r1)\n", ld_op, i * (size_t)slot_bytes);
+        fprintf(out, "    %s r11, %zu(r1)\n", st_op,
+                (i - 8) * (size_t)slot_bytes);
+    }
+    fprintf(out, "    bl %s\n", name);
+    if (frame > 0) {
+        emit_sp_adjust(out, (long long)frame);
+    }
+}
 
 /* Reverse the low `bytes` bytes of `reg`. Clobbers r4-r7. */
 static void emit_byte_swap(FILE *out, const char *reg, int bytes)
@@ -312,6 +345,26 @@ static void emit_expr(FILE *out, const Expr *expr)
         break;
     }
 
+    case EXPR_UNARY:
+        emit_expr(out, expr->sub);
+        if (expr->op == UNOP_NEG) {
+            fprintf(out, "    neg r3, r3\n");
+        } else if (expr->op == UNOP_NOT) {
+            unsigned long id = ++label_counter;
+            fprintf(out, "    %s r3, 0\n", cmpi_op);
+            fprintf(out, "    li r3, 0\n");
+            fprintf(out, "    bne .Lnot_end_%lu\n", id);
+            fprintf(out, "    li r3, 1\n");
+            fprintf(out, ".Lnot_end_%lu:\n", id);
+        } else {
+            fprintf(out, "    nor r3, r3, r3\n");
+        }
+        break;
+
+    case EXPR_CALL:
+        emit_user_call(out, expr->name, expr->args, expr->arg_count);
+        break;
+
     case EXPR_BITPACK: {
         const BitStruct *layout = expr->layout;
         size_t value_index = 0;
@@ -526,6 +579,18 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
         Expr *argv[8];
         size_t n = stmt->arg_count;
         size_t a;
+        if (stmt->user_call) {
+            Expr **user_argv = NULL;
+            if (stmt->arg_count > 0) {
+                user_argv = (Expr **)ess_malloc(stmt->arg_count * sizeof(*user_argv));
+                for (a = 0; a < stmt->arg_count; ++a) {
+                    user_argv[a] = &stmt->args[a];
+                }
+            }
+            emit_user_call(out, stmt->name, user_argv, stmt->arg_count);
+            free(user_argv);
+            break;
+        }
         if (strcmp(stmt->name, "send_buffer") == 0) {
             fprintf(out, "    /* send_buffer consumed ownership */\n");
             break;
@@ -675,6 +740,18 @@ static void emit_function(FILE *out, const Function *function)
         fprintf(out, "    stw r31, 8(r1)\n");
     }
     fprintf(out, "    mr r31, r1\n");
+    /* Materialize parameters: r3-r10 first, then stack arguments above the
+     * callee frame. */
+    for (i = 0; i < function->param_count; ++i) {
+        if (i < 8) {
+            fprintf(out, "    %s r%zu, -%zu(r31)\n", st_op, i + 3,
+                    slot_offset(i));
+        } else {
+            fprintf(out, "    %s r3, %d(r31)\n", ld_op,
+                    frame_size + (int)((i - 8) * (size_t)slot_bytes));
+            fprintf(out, "    %s r3, -%zu(r31)\n", st_op, slot_offset(i));
+        }
+    }
     for (i = 0; i < function->body_count; ++i) {
         emit_stmt(out, &function->body[i]);
     }

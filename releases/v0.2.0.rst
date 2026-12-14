@@ -1,0 +1,24 @@
+========
+v0.2.0
+========
+
+Added
+-----
+
+- Hybrid execution modes: ``@low`` (the default, bare-metal) and ``@high`` (session-backed ergonomics) can now be selected per function and per lexical block with ``@low { ... }`` / ``@high { ... }``.
+- Session arenas: ``session N { ... }`` provides the enclosing allocation region required by high-level values, with deterministic teardown at scope exit.
+- High-level values under ``@high``: dynamic strings (``str``), dynamic arrays (``vec<T>``), ``vec.push(value)``, and the ``.ptr`` / ``.len`` fields of ``str`` and ``.len`` of ``vec<T>``. Using these constructs in ``@low`` mode is rejected by the analyzer.
+- Analyzer checks for session ownership, arena lifetime, register-bound symbols, and the ``@low``/``@high`` boundary, with one-line diagnostics.
+- Extended E//VM support for session arenas, indexed memory access, byte-order-aware typed pointer loads/stores, and bit packing.
+- New x86-64 platform runtime helpers for string creation/concatenation and vector growth inside a session.
+- New examples: ``hybrid_test.ess`` (``@low`` + ``@high`` in one program), ``fail_low_high.ess`` (rejected high-level construct in ``@low``), and ``reg_scope_test.ess`` (register bindings do not leak stack slots).
+- Documentation chapters 07-12 in Markdown: endianness, syscalls and ABI, compiler internals, self-hosting, EVM bytecode, and the porting guide.
+- Project governance files: ``SECURITY.md`` with the memory-safety threat model, ``CONTRIBUTING.md``, and ``CODE_OF_CONDUCT.md``.
+
+Changed
+-------
+
+- The parser, AST, and analyzer were extended for hybrid modes, session scopes, ``str``/``vec<T>`` declarations, and field access; the analyzer grew the corresponding ownership and lifetime bookkeeping.
+- x86-64 code generation now maintains the session context (base pointer, used-byte slot, capacity) around ``@high`` runtime helpers and handles string concatenation by allocating a new header and byte buffer in the enclosing session.
+- The bytecode backend and VM were extended in step so that ``--emit-bytecode`` / ``--vm`` remain usable for the session and endianness features they support.
+- README and the getting-started/syntax documentation were updated for the hybrid model; the self-hosting chapter now describes stage 2 as a string-literal subset compiler rather than a full self-host.

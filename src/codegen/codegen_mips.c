@@ -1,8 +1,10 @@
 #include "codegen_mips.h"
 
+#include "common.h"
 #include "platform.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* MIPS32/MIPS64 value model: $v0 is the accumulator and return value,
@@ -71,6 +73,38 @@ static void emit_pop(FILE *out, const char *reg)
 }
 
 static void emit_expr(FILE *out, const Expr *expr);   /* result in $v0 */
+
+/* E//-to-E// call sequence for user-defined functions. Arguments are
+ * evaluated left to right into a 16-byte-aligned outgoing area; $a0-$a3
+ * carry the first four (MIPS o32/n64 style) and the rest stay on the stack. */
+static void emit_user_call(FILE *out, const char *name, Expr *const *args,
+                           size_t arg_count)
+{
+    size_t frame = ((arg_count * (size_t)slot_bytes + 15) / 16) * 16;
+    size_t i;
+
+    if (frame > 0) {
+        emit_sp_adjust(out, -(long long)frame);
+    }
+    for (i = 0; i < arg_count; ++i) {
+        emit_expr(out, args[i]);
+        fprintf(out, "    %s $v0, %zu($sp)\n", sd_op, i * (size_t)slot_bytes);
+    }
+    for (i = 0; i < arg_count && i < 4; ++i) {
+        fprintf(out, "    %s $a%zu, %zu($sp)\n", ld_op, i,
+                i * (size_t)slot_bytes);
+    }
+    for (i = 4; i < arg_count; ++i) {
+        fprintf(out, "    %s $t0, %zu($sp)\n", ld_op, i * (size_t)slot_bytes);
+        fprintf(out, "    %s $t0, %zu($sp)\n", sd_op,
+                (i - 4) * (size_t)slot_bytes);
+    }
+    fprintf(out, "    jal %s\n", name);
+    fprintf(out, "    nop\n");
+    if (frame > 0) {
+        emit_sp_adjust(out, (long long)frame);
+    }
+}
 
 /* Reverse the low `bytes` bytes of `reg`. Clobbers $t0-$t3. */
 static void emit_byte_swap(FILE *out, const char *reg, int bytes)
@@ -275,6 +309,21 @@ static void emit_expr(FILE *out, const Expr *expr)
         break;
     }
 
+    case EXPR_UNARY:
+        emit_expr(out, expr->sub);
+        if (expr->op == UNOP_NEG) {
+            fprintf(out, "    %s $v0, $zero, $v0\n", sub_op);
+        } else if (expr->op == UNOP_NOT) {
+            fprintf(out, "    sltiu $v0, $v0, 1\n");
+        } else {
+            fprintf(out, "    nor $v0, $v0, $zero\n");
+        }
+        break;
+
+    case EXPR_CALL:
+        emit_user_call(out, expr->name, expr->args, expr->arg_count);
+        break;
+
     case EXPR_BITPACK: {
         const BitStruct *layout = expr->layout;
         size_t value_index = 0;
@@ -473,6 +522,18 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
         Expr *argv[8];
         size_t n = stmt->arg_count;
         size_t a;
+        if (stmt->user_call) {
+            Expr **user_argv = NULL;
+            if (stmt->arg_count > 0) {
+                user_argv = (Expr **)ess_malloc(stmt->arg_count * sizeof(*user_argv));
+                for (a = 0; a < stmt->arg_count; ++a) {
+                    user_argv[a] = &stmt->args[a];
+                }
+            }
+            emit_user_call(out, stmt->name, user_argv, stmt->arg_count);
+            free(user_argv);
+            break;
+        }
         if (strcmp(stmt->name, "send_buffer") == 0) {
             fprintf(out, "    /* send_buffer consumed ownership */\n");
             break;
@@ -598,6 +659,17 @@ static void emit_function(FILE *out, const Function *function)
     fprintf(out, "    move $fp, $sp\n");
     if (function->stack_bytes > 0) {
         emit_sp_adjust(out, -(long long)function->stack_bytes);
+    }
+    /* Materialize parameters: $a0-$a3 first, then stack arguments above the
+     * saved frame record. */
+    for (i = 0; i < function->param_count; ++i) {
+        if (i < 4) {
+            fprintf(out, "    %s $a%zu, -%zu($fp)\n", sd_op, i, slot_offset(i));
+        } else {
+            fprintf(out, "    %s $t0, %zu($fp)\n", ld_op,
+                    16 + (i - 4) * (size_t)slot_bytes);
+            fprintf(out, "    %s $t0, -%zu($fp)\n", sd_op, slot_offset(i));
+        }
     }
     for (i = 0; i < function->body_count; ++i) {
         emit_stmt(out, &function->body[i]);

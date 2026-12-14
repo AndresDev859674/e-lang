@@ -1,9 +1,11 @@
 #include "codegen_x86_16.h"
 
+#include "common.h"
 #include "platform.h"
 #include "platform_internal.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* Real-mode value model: one 16-bit register per value, 16-bit slots at
@@ -23,6 +25,30 @@ static size_t slot_offset(size_t slot)
 }
 
 static int check_expr(const Expr *expr, char *err, size_t err_size);
+static void emit_expr(FILE *out, const Expr *expr, const char *reg);
+
+/* E//-to-E// call sequence for user-defined functions: arguments are
+ * evaluated left to right into an outgoing stack area (16-bit words) and the
+ * return value arrives in ax. */
+static void emit_user_call(FILE *out, const char *name, Expr *const *args,
+                           size_t arg_count)
+{
+    size_t frame = arg_count * 2;
+    size_t i;
+
+    if (frame > 0) {
+        fprintf(out, "    sub sp, %zu\n", frame);
+    }
+    for (i = 0; i < arg_count; ++i) {
+        emit_expr(out, args[i], "ax");
+        fprintf(out, "    mov bx, sp\n");
+        fprintf(out, "    mov [bx + %zu], ax\n", i * 2);
+    }
+    fprintf(out, "    call %s\n", name);
+    if (frame > 0) {
+        fprintf(out, "    add sp, %zu\n", frame);
+    }
+}
 
 static int check_layout(const Expr *expr, char *err, size_t err_size)
 {
@@ -248,6 +274,33 @@ static void emit_expr(FILE *out, const Expr *expr, const char *reg)
         break;
     }
 
+    case EXPR_UNARY: {
+        unsigned long id = ++label_counter;
+        emit_expr(out, expr->sub, "ax");
+        if (expr->op == UNOP_NEG) {
+            fprintf(out, "    neg ax\n");
+        } else if (expr->op == UNOP_NOT) {
+            fprintf(out, "    test ax, ax\n");
+            fprintf(out, "    mov ax, 0\n");
+            fprintf(out, "    jne .Lnot_end_%lu\n", id);
+            fprintf(out, "    mov ax, 1\n");
+            fprintf(out, ".Lnot_end_%lu:\n", id);
+        } else {
+            fprintf(out, "    not ax\n");
+        }
+        if (strcmp(reg, "ax") != 0) {
+            fprintf(out, "    mov %s, ax\n", reg);
+        }
+        break;
+    }
+
+    case EXPR_CALL:
+        emit_user_call(out, expr->name, expr->args, expr->arg_count);
+        if (strcmp(reg, "ax") != 0) {
+            fprintf(out, "    mov %s, ax\n", reg);
+        }
+        break;
+
     case EXPR_BITPACK: {
         const BitStruct *layout = expr->layout;
         size_t value_index = 0;
@@ -449,6 +502,18 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
 
     case STMT_CALL: {
         const char *helper = "ess_sys_write";
+        if (stmt->user_call) {
+            Expr **argv = NULL;
+            if (stmt->arg_count > 0) {
+                argv = (Expr **)ess_malloc(stmt->arg_count * sizeof(*argv));
+                for (i = 0; i < stmt->arg_count; ++i) {
+                    argv[i] = &stmt->args[i];
+                }
+            }
+            emit_user_call(out, stmt->name, argv, stmt->arg_count);
+            free(argv);
+            break;
+        }
         if (strcmp(stmt->name, "send_buffer") == 0) {
             fprintf(out, "    ; send_buffer consumed ownership\n");
             break;
@@ -554,6 +619,11 @@ static void emit_function(FILE *out, const Function *function)
     fprintf(out, "    mov bp, sp\n");
     if (function->stack_bytes > 0) {
         fprintf(out, "    sub sp, %zu\n", function->stack_bytes);
+    }
+    /* Materialize stack-passed parameters into their analyzer slots. */
+    for (i = 0; i < function->param_count; ++i) {
+        fprintf(out, "    mov ax, [bp+%zu]\n", 4 + i * 2);
+        fprintf(out, "    mov [bp-%zu], ax\n", slot_offset(i));
     }
     for (i = 0; i < function->body_count; ++i) {
         emit_stmt(out, &function->body[i]);

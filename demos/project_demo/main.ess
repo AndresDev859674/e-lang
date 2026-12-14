@@ -1,0 +1,31 @@
+// Demo executable for the native E// build system.
+// Build it from this directory with `essc build`, or from the repository root
+// with `essc build -f examples/project_demo/build.ess`.
+
+use "math_utils.ess";
+
+fn print_num(v: u64, buf: ptr<u8>) -> u64 {
+    let pos: u64 = 32;
+    if (v == 0) {
+        pos = pos - 1;
+        buf[pos] = 48;
+    }
+    while (v != 0) {
+        pos = pos - 1;
+        buf[pos] = 48 + (v % 10);
+        v = v / 10;
+    }
+    sys_write(1, buf + pos, 32 - pos);
+    ret 0;
+}
+
+fn main() -> u64 {
+    arena 128 {
+        let buf: ptr<u8> = alloc(32);
+        print_num(gcd(48, 18), buf);
+        sys_write(1, " ", 1);
+        print_num(fact(5), buf);
+        sys_write(1, "\n", 1);
+    }
+    ret 0;
+}

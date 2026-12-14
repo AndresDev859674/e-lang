@@ -1,0 +1,34 @@
+========
+v0.3.0
+========
+
+Added
+-----
+
+- Multi-architecture backends selected with ``--target=``: ``x86_64-linux``, ``x86_64-freestanding``, ``x86_32``, ``x86_16``, ``arm32``, ``riscv64``, ``win32``, ``win64``, ``mips32``, ``mips64``, ``ppc32``, and ``ppc64``.
+- Target table (``src/target.c`` / ``src/target.h``) describing pointer width, byte order, assembler syntax, accepted ``reg`` names, and the code generator for each target, with per-target register validation.
+- New code generators: ``codegen_x86_32.c``, ``codegen_x86_16.c``, ``codegen_arm32.c``, ``codegen_riscv64.c``, ``codegen_mips.c``, and ``codegen_ppc.c``, alongside the extended x86-64 backend.
+- New platform layers for ARM32 (PL011 UART), RISC-V64 (NS16550 UART), MIPS, PowerPC, x86-16 (BIOS teletype), x86-32 (``int 0x80``), Windows ``win32``/``win64`` (``kernel32.dll``), and x86-64 freestanding (port ``0xE9`` debug output).
+- CLI flags ``--target=<name>`` (or ``--target <name>``), ``--org=<addr>`` for the x86-16 load address, and ``--boot`` to pad a boot sector to 512 bytes and append the ``55 AA`` signature.
+- Direct source inclusion with ``use "path/file.ess";``: paths resolve relative to the including file first and then the working directory, duplicate includes are suppressed, and circular includes are rejected.
+- C-style block comments ``/* ... */`` in addition to ``//`` line comments, with accurate line tracking and an EOF diagnostic for unterminated comments.
+- General-purpose examples: ``cli_wordcount.ess`` (``str`` + ``vec<T>`` + session), ``kv_config_parser.ess`` (``@high`` formatting over ``@low`` zero-copy slices), ``algo_sort_search.ess`` (insertion sort plus binary search), ``math_test.ess``, ``use_test.ess`` / ``use_lib.ess``, and ``ps2_hello.ess``.
+- Bare-metal examples: ``bare_arm32.ess``, ``bare_riscv64.ess``, ``bare_mips32.ess``, ``bare_ppc32.ess``, and the x86-16 ``boot_ibm_pc.ess`` boot sector.
+- Negative tests for circular includes, unterminated block comments, comment line tracking, and foreign register names.
+- Documentation converted to reStructuredText, including the porting guide and per-architecture notes.
+
+Changed
+-------
+
+- The platform and toolchain layers were split from the code generators: ``platform.c`` dispatches per target, ``platform_*.c`` implements each OS/firmware layer, and ``toolchain.c`` discovers and invokes the assembler and linker (NASM for x86, GNU ``as``/``ld`` for the others).
+- ``src/main.c`` now resolves the target before code generation, derives the default byte order from the target, applies ``--org``/``--boot`` to x86-16, and selects the Windows ``.exe`` suffix automatically.
+- The parser and AST grew ``use`` inclusion, block-comment-aware lexing, and target-independent type metadata; the analyzer reports target-specific register errors.
+- Pointer indexing semantics are documented explicitly: native backends use a byte offset while the bytecode VM scales by element size.
+- README and the full documentation set were rewritten around the universal, multi-target toolchain rather than a single x86-64 Linux backend.
+
+Removed
+-------
+
+- The tracked ``essvm`` binary; the VM is now built from ``src/essvm.c``, ``src/vm.c``, ``src/bytecode.c``, and ``src/common.c``.
+- Stray editor swap files (``..gitignore.kate-swp`` and ``.CODE_OF_CONDUCT.md.kate-swp``).
+- The Markdown documentation files, replaced one-for-one by their reStructuredText versions.

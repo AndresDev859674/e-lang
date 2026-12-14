@@ -1,8 +1,10 @@
 #include "codegen_riscv64.h"
 
+#include "common.h"
 #include "platform.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* RV64 value model: a0 is the accumulator and return value, a1-a3 carry call
@@ -24,6 +26,35 @@ static size_t slot_offset(size_t slot)
 static int check_expr(const Expr *expr, char *err, size_t err_size);
 static int check_stmt(const Stmt *stmt, char *err, size_t err_size);
 static void emit_expr(FILE *out, const Expr *expr, const char *reg);
+
+/* E//-to-E// call sequence for user-defined functions. Arguments are
+ * evaluated left to right into a 16-byte-aligned outgoing area; a0-a7 carry
+ * the first eight (RISC-V ABI) and the rest stay on the stack. */
+static void emit_user_call(FILE *out, const char *name, Expr *const *args,
+                           size_t arg_count)
+{
+    size_t frame = ((arg_count * 8 + 15) / 16) * 16;
+    size_t i;
+
+    if (frame > 0) {
+        fprintf(out, "    addi sp, sp, -%zu\n", frame);
+    }
+    for (i = 0; i < arg_count; ++i) {
+        emit_expr(out, args[i], "a0");
+        fprintf(out, "    sd a0, %zu(sp)\n", i * 8);
+    }
+    for (i = 0; i < arg_count && i < 8; ++i) {
+        fprintf(out, "    ld a%zu, %zu(sp)\n", i, i * 8);
+    }
+    for (i = 8; i < arg_count; ++i) {
+        fprintf(out, "    ld t0, %zu(sp)\n", i * 8);
+        fprintf(out, "    sd t0, %zu(sp)\n", (i - 8) * 8);
+    }
+    fprintf(out, "    call %s\n", name);
+    if (frame > 0) {
+        fprintf(out, "    addi sp, sp, %zu\n", frame);
+    }
+}
 
 static int check_expr(const Expr *expr, char *err, size_t err_size)
 {
@@ -251,6 +282,27 @@ static void emit_expr(FILE *out, const Expr *expr, const char *reg)
         }
         break;
 
+    case EXPR_UNARY:
+        emit_expr(out, expr->sub, "a0");
+        if (expr->op == UNOP_NEG) {
+            fprintf(out, "    sub a0, zero, a0\n");
+        } else if (expr->op == UNOP_NOT) {
+            fprintf(out, "    seqz a0, a0\n");
+        } else {
+            fprintf(out, "    not a0, a0\n");
+        }
+        if (strcmp(reg, "a0") != 0) {
+            fprintf(out, "    mv %s, a0\n", reg);
+        }
+        break;
+
+    case EXPR_CALL:
+        emit_user_call(out, expr->name, expr->args, expr->arg_count);
+        if (strcmp(reg, "a0") != 0) {
+            fprintf(out, "    mv %s, a0\n", reg);
+        }
+        break;
+
     case EXPR_BITPACK: {
         const BitStruct *layout = expr->layout;
         size_t value_index = 0;
@@ -464,6 +516,18 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
     case STMT_CALL: {
         const char *helper = "ess_sys_write";
         static const char *const regs[] = { "a0", "a1", "a2" };
+        if (stmt->user_call) {
+            Expr **argv = NULL;
+            if (stmt->arg_count > 0) {
+                argv = (Expr **)ess_malloc(stmt->arg_count * sizeof(*argv));
+                for (i = 0; i < stmt->arg_count; ++i) {
+                    argv[i] = &stmt->args[i];
+                }
+            }
+            emit_user_call(out, stmt->name, argv, stmt->arg_count);
+            free(argv);
+            break;
+        }
         if (strcmp(stmt->name, "send_buffer") == 0) {
             fprintf(out, "    /* send_buffer consumed ownership */\n");
             break;
@@ -571,6 +635,16 @@ static void emit_function(FILE *out, const Function *function)
     fprintf(out, "    mv s0, sp\n");
     if (function->stack_bytes > 0) {
         fprintf(out, "    addi sp, sp, -%zu\n", function->stack_bytes);
+    }
+    /* Materialize parameters: a0-a7 first, then stack arguments above the
+     * saved frame record. */
+    for (i = 0; i < function->param_count; ++i) {
+        if (i < 8) {
+            fprintf(out, "    sd a%zu, -%zu(s0)\n", i, slot_offset(i));
+        } else {
+            fprintf(out, "    ld t0, %zu(s0)\n", 16 + (i - 8) * 8);
+            fprintf(out, "    sd t0, -%zu(s0)\n", slot_offset(i));
+        }
     }
     for (i = 0; i < function->body_count; ++i) {
         emit_stmt(out, &function->body[i]);
