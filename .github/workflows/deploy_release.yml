@@ -36,11 +36,11 @@ jobs:
           TAG="nightly"
           TITLE="e-lang-${DATE} (${SHORT_SHA})"
           gh release delete "$TAG" --yes --cleanup-tag --repo "${{ github.repository }}" || true
-          gh release create "$TAG" artifacts/*/* \
+          FILES=$(find artifacts -type f)
+          gh release create "$TAG" $FILES \
             --repo "${{ github.repository }}" \
             --target "$HEAD_SHA" \
             --title "$TITLE" \
             --notes "Latest automated build for commit \`${SHORT_SHA}\` (${DATE})." \
             --prerelease
-
 
