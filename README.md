@@ -73,21 +73,39 @@ Read the full rationale in [`docs/01-PHILOSOPHY.rst`](docs/01-PHILOSOPHY.rst).
 - Python 3 only for the optional TCP integration test
 
 ### Build
+builds ./essc and ./essvm
+```console
+$ make
+```
+
+or run the test suites:
 
 ```console
-$ make            # builds ./essc and ./essvm
 $ make test       # language, apps, comments, memory, ownership, hardware, VM, bootstrap
 $ make test-apps      # general-purpose CLI, config parser, sort/search apps
 $ make test-advanced  # advanced: ELF reader, endianness, benchmark, TCP echo
 $ make test-cross     # all --target backends, boot sector, ARM/RISC-V UART
 ```
 
-### Compile and run
+### `Hello World!` Compilation/Run Test
 
 ```console
 $ ./essc examples/hello.ess -o build/hello
 $ ./build/hello
 Hello World!
+```
+
+### Installation
+#### Arch linux (AUR)
+In AUR, the `essc-git` package is available
+
+Using yay :
+```console
+$ yay -S essc-git
+```
+Using paru :
+```console
+$ paru -S essc-git
 ```
 
 ### CLI
