@@ -19,9 +19,10 @@ Added
 - Unary operators ``-x`` (arithmetic negation), ``!x`` (logical NOT, yielding ``0`` or ``1``), and ``~x`` (bitwise NOT) in the lexer, parser, analyzer, all native backends, and the bytecode backend.
 - Bytecode call support: ``OP_CALL`` (entry pc, argument base, argument count, destination slot), ``OP_FRET``, and ``OP_NEG``/``OP_NOT``/``OP_BNOT``. The VM snapshots the slot file per call, restores it on return, and caps call depth at 64 frames. Forward calls and recursion are resolved by patching entry points after all functions are emitted.
 - Native E// build system: ``essc build`` (or ``essc build -f <file.ess>``) interprets ``build.ess`` through ``src/build.c`` / ``src/build.h`` and executes the resulting manifest. Build builtins: ``build_exe(name, src_path)``, ``build_target(target_triple)``, ``build_out_dir(dir)`` (default ``"build"``), ``build_opt(flag)``, and ``build_run(cmd)``.
-- ``examples/project_demo/``: a multi-file project with ``build.ess``, ``main.ess``, and ``math_utils.ess`` (attached with ``use "math_utils.ess";``) that builds and runs with one command.
+- ``demos/project_demo/``: a multi-file project with ``build.ess``, ``main.ess``, and ``math_utils.ess`` (attached with ``use "math_utils.ess";``) that builds and runs with one command.
 - ``examples/fn_calls_test.ess``: parameters, nested calls, recursive ``fib``/``fact``, pointer parameters, and the unary operators.
-- Makefile coverage: a function-call test in ``make test`` and a new ``test-build-sys`` target that runs ``essc build`` on the demo project.
+- ``tools/ess_audit.ess``: a zero-dependency static safety auditor written in E//. It reads a target file through ``argv`` and ``sys_open``/``sys_read``/``sys_close``, skips comments and string literals, and prints one line per finding for ``raw { ... }`` machine-code blocks, ``asm { ... }`` inline assembly, ``sys_run(...)`` command execution, and ``arena``/``session`` reservations over 65536 bytes. It exits ``0`` when clean, ``1`` when findings exist, and ``2`` on usage or file errors. An optional ``tools/build.ess`` builds it with ``essc build -f tools/build.ess``.
+- Makefile coverage: a function-call test in ``make test``, a new ``test-build-sys`` target that runs ``essc build`` on the demo project, and a new ``test-tools`` target that builds the auditor and checks a clean file (``examples/hello.ess``, exit 0) and a risky file (``examples/hw_test.ess``, findings and non-zero exit).
 - GitHub Actions workflows for multi-platform builds and nightly release deployment.
 
 Changed

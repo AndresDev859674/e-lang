@@ -9,6 +9,11 @@ VM_TARGET := essvm
 INCLUDES := -I$(SRC_DIR) -I$(SRC_DIR)/frontend -I$(SRC_DIR)/codegen \
             -I$(SRC_DIR)/platform -I$(SRC_DIR)/vm
 
+# The demo project may live under examples/ or demos/ depending on checkout
+# organization; resolve whichever build.ess is present.
+DEMO_BUILD := $(firstword $(wildcard demos/project_demo/build.ess examples/project_demo/build.ess))
+DEMO_OUTPUT := $(if $(DEMO_BUILD),$(dir $(DEMO_BUILD))build/project_demo,)
+
 SOURCES := $(wildcard $(SRC_DIR)/*.c $(SRC_DIR)/*/*.c)
 ESSC_SOURCES := $(filter-out $(SRC_DIR)/vm/essvm.c,$(SOURCES))
 OBJECTS := $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(ESSC_SOURCES))
@@ -17,7 +22,7 @@ VM_OBJECTS := $(BUILD_DIR)/vm/essvm.o $(BUILD_DIR)/vm/vm.o \
 
 .PHONY: all clean test bootstrap advanced test-advanced test-endian \
         test-targets test-cross test-x86-16 test-arm32 test-riscv64 \
-        test-apps test-comments test-use test-build-sys test-mips-ppc test-win32 test-win64 test-mips-ppc-asm
+        test-apps test-comments test-use test-build-sys test-tools test-mips-ppc test-win32 test-win64 test-mips-ppc-asm
 
 all: $(TARGET) $(VM_TARGET)
 
@@ -152,13 +157,29 @@ test-comments: $(TARGET)
 # Native E// build system: `essc build` interprets build.ess and runs the
 # manifest it declares.
 test-build-sys: $(TARGET)
-	@out="$$(./$(TARGET) build -f examples/project_demo/build.ess)" && \
+	@test -n "$(DEMO_BUILD)" || { echo "project_demo sources missing"; exit 1; }
+	@out="$$(./$(TARGET) build -f $(DEMO_BUILD))" && \
 	  test "$$out" = "$$(printf '  build project_demo\n  run ./build/project_demo\n6 120')" && \
-	  test -x examples/project_demo/build/project_demo && \
+	  test -x $(DEMO_OUTPUT) && \
 	  echo "Build system test passed: build.ess registered and built project_demo"
 
+# Static safety auditor written in E//.
+test-tools: $(TARGET)
+	@mkdir -p $(BUILD_DIR)
+	@./$(TARGET) tools/ess_audit.ess -o $(BUILD_DIR)/ess_audit
+	@$(BUILD_DIR)/ess_audit examples/hello.ess > $(BUILD_DIR)/audit_clean.out 2>&1 && \
+	  grep -q "ess_audit: clean" $(BUILD_DIR)/audit_clean.out && \
+	  echo "Audit test passed: hello.ess is clean (exit 0)"
+	@if $(BUILD_DIR)/ess_audit examples/hw_test.ess > $(BUILD_DIR)/audit_risky.out 2>&1; then \
+	  echo "ess_audit did not flag examples/hw_test.ess"; exit 1; \
+	fi && \
+	  grep -q "raw machine code at line" $(BUILD_DIR)/audit_risky.out && \
+	  grep -q "inline assembly at line" $(BUILD_DIR)/audit_risky.out && \
+	  grep -q "2 finding(s)" $(BUILD_DIR)/audit_risky.out && \
+	  echo "Audit test passed: hw_test.ess flagged raw/asm (non-zero exit)"
+
 # Core language + bootstrap checks.
-test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments test-use test-build-sys
+test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments test-use test-build-sys test-tools
 	@mkdir -p $(BUILD_DIR)
 	@./$(TARGET) examples/hello.ess -o $(BUILD_DIR)/hello && \
 	  output="$$($(BUILD_DIR)/hello)" && \

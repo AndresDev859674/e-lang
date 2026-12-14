@@ -139,7 +139,7 @@ jobs:
               gmake CC="gcc"
             else
               mkdir -p build
-              gcc -std=c99 -Wall -Wextra -pedantic -Isrc -Isrc/frontend -Isrc/codegen -Isrc/platform -Isrc/vm src/common.c src/main.c src/target.c src/frontend/*.c src/codegen/*.c src/platform/*.c src/vm/bytecode.c src/vm/vm.c -o essc
+              gcc -std=c99 -Wall -Wextra -pedantic -Isrc -Isrc/frontend -Isrc/codegen -Isrc/platform -Isrc/vm src/common.c src/main.c src/build.c src/target.c src/frontend/*.c src/codegen/*.c src/platform/*.c src/vm/bytecode.c src/vm/vm.c -o essc
               gcc -std=c99 -Wall -Wextra -pedantic -Isrc -Isrc/vm src/vm/essvm.c src/vm/vm.c src/vm/bytecode.c src/common.c -o essvm
             fi
             mkdir -p release_assets

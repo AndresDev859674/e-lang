@@ -1,0 +1,8 @@
+// Optional build script for the E// audit tool.
+// From the repository root: essc build -f tools/build.ess
+
+fn main() -> u64 {
+    build_out_dir("../build");
+    build_exe("ess_audit", "ess_audit.ess");
+    ret 0;
+}

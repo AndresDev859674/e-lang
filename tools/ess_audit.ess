@@ -1,0 +1,346 @@
+// ess_audit: static safety scanner for E// source files.
+//
+// It reports raw machine-code blocks, inline assembly, external command
+// execution, and oversized arena/session reservations. Exit status:
+//   0  clean
+//   1  risky constructs found
+//   2  usage or file error
+//
+// The scanner is intentionally conservative: comments and string literals are
+// skipped, keywords must be whole identifiers, and an allocation is only
+// reported when its numeric size exceeds SAFE_ALLOC.
+
+fn strlen(s: ptr<u8>) -> u64 {
+    let n: u64 = 0;
+    while (s[n] != 0) {
+        n = n + 1;
+    }
+    ret n;
+}
+
+fn write_str(s: ptr<u8>) -> u64 {
+    let n: u64 = strlen(s);
+    sys_write(1, s, n);
+    ret 0;
+}
+
+fn write_num(v: u64, buf: ptr<u8>) -> u64 {
+    let pos: u64 = 32;
+    if (v == 0) {
+        pos = pos - 1;
+        buf[pos] = 48;
+    }
+    while (v != 0) {
+        pos = pos - 1;
+        buf[pos] = 48 + (v % 10);
+        v = v / 10;
+    }
+    sys_write(1, buf + pos, 32 - pos);
+    ret 0;
+}
+
+fn is_space(c: u64) -> u64 {
+    if ((c == 32) | (c == 9) | (c == 10) | (c == 13)) {
+        ret 1;
+    }
+    ret 0;
+}
+
+fn is_digit(c: u64) -> u64 {
+    ret !((c < 48) | (c > 57));
+}
+
+fn is_ident_start(c: u64) -> u64 {
+    if (((c >= 65) & (c <= 90)) | ((c >= 97) & (c <= 122)) | (c == 95)) {
+        ret 1;
+    }
+    ret 0;
+}
+
+fn is_ident_part(c: u64) -> u64 {
+    if ((is_ident_start(c) != 0) | (is_digit(c) != 0)) {
+        ret 1;
+    }
+    ret 0;
+}
+
+fn word_is(buf: ptr<u8>, start: u64, end: u64, word: ptr<u8>) -> u64 {
+    let n: u64 = end - start;
+    let i: u64 = 0;
+    while (i < n) {
+        if (word[i] == 0) {
+            ret 0;
+        }
+        if (buf[start + i] != word[i]) {
+            ret 0;
+        }
+        i = i + 1;
+    }
+    if (word[n] != 0) {
+        ret 0;
+    }
+    ret 1;
+}
+
+fn skip_space(buf: ptr<u8>, i: u64, len: u64) -> u64 {
+    let j: u64 = i;
+    while (j < len) {
+        if (is_space(buf[j]) == 0) {
+            ret j;
+        }
+        j = j + 1;
+    }
+    ret j;
+}
+
+fn skip_line(buf: ptr<u8>, i: u64, len: u64) -> u64 {
+    while (i < len) {
+        if (buf[i] == 10) {
+            ret i;
+        }
+        i = i + 1;
+    }
+    ret i;
+}
+
+fn skip_block(buf: ptr<u8>, i: u64, len: u64) -> u64 {
+    while (i < len) {
+        if (buf[i] == 42) {
+            if (i + 1 < len) {
+                if (buf[i + 1] == 47) {
+                    ret i + 2;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    ret i;
+}
+
+fn skip_string(buf: ptr<u8>, i: u64, len: u64) -> u64 {
+    while (i < len) {
+        if (buf[i] == 34) {
+            ret i + 1;
+        }
+        if (buf[i] == 92) {
+            if (i + 1 < len) {
+                i = i + 2;
+            } else {
+                i = i + 1;
+            }
+        } else {
+            i = i + 1;
+        }
+    }
+    ret i;
+}
+
+fn line_of(buf: ptr<u8>, index: u64) -> u64 {
+    let line: u64 = 1;
+    let i: u64 = 0;
+    while (i < index) {
+        if (buf[i] == 10) {
+            line = line + 1;
+        }
+        i = i + 1;
+    }
+    ret line;
+}
+
+fn report(kind: ptr<u8>, line: u64, numbuf: ptr<u8>) -> u64 {
+    write_str("ess_audit: ");
+    write_str(kind);
+    write_str(" at line ");
+    write_num(line, numbuf);
+    write_str("\n");
+    ret 0;
+}
+
+fn report_alloc(kind: ptr<u8>, amount: u64, line: u64, numbuf: ptr<u8>) -> u64 {
+    write_str("ess_audit: ");
+    write_str(kind);
+    write_str(" allocation ");
+    write_num(amount, numbuf);
+    write_str(" bytes at line ");
+    write_num(line, numbuf);
+    write_str("\n");
+    ret 0;
+}
+
+fn read_file(path: ptr<u8>, buf: ptr<u8>, cap: u64) -> u64 {
+    let fd: u64 = sys_open(path, 0);
+    let sign: u64 = ~0x7FFFFFFFFFFFFFFF;
+    if ((fd & sign) != 0) {
+        ret -1;
+    }
+    let total: u64 = 0;
+    let n: u64 = 1;
+    while (n > 0) {
+        if (total < cap) {
+            n = sys_read(fd, buf + total, cap - total);
+            if (n > 0) {
+                total = total + n;
+            }
+        } else {
+            n = 0;
+        }
+    }
+    sys_close(fd);
+    if (n < 0) {
+        ret -1;
+    }
+    ret total;
+}
+
+fn audit(buf: ptr<u8>, len: u64, numbuf: ptr<u8>) -> u64 {
+    let i: u64 = 0;
+    let findings: u64 = 0;
+
+    while (i < len) {
+        let c: u64 = buf[i];
+        let handled: u64 = 0;
+
+        // Line and block comments.
+        if (c == 47) {
+            if (i + 1 < len) {
+                if (buf[i + 1] == 47) {
+                    i = skip_line(buf, i + 2, len);
+                    handled = 1;
+                }
+                if (handled == 0) {
+                    if (buf[i + 1] == 42) {
+                        i = skip_block(buf, i + 2, len);
+                        handled = 1;
+                    }
+                }
+            }
+        }
+
+        // String literals.
+        if (handled == 0) {
+            if (c == 34) {
+                i = skip_string(buf, i + 1, len);
+                handled = 1;
+            }
+        }
+
+        // Identifiers: keywords and allocation sizes.
+        if (handled == 0) {
+            if (is_ident_start(c) != 0) {
+                let start: u64 = i;
+                let scanning: u64 = 1;
+                while (scanning != 0) {
+                    if (i < len) {
+                        if (is_ident_part(buf[i]) != 0) {
+                            i = i + 1;
+                        } else {
+                            scanning = 0;
+                        }
+                    } else {
+                        scanning = 0;
+                    }
+                }
+
+                let j: u64 = skip_space(buf, i, len);
+                if ((word_is(buf, start, i, "raw") != 0) |
+                    (word_is(buf, start, i, "asm") != 0)) {
+                    if (j < len) {
+                        if (buf[j] == 123) {
+                            let line: u64 = line_of(buf, start);
+                            if (word_is(buf, start, i, "raw") != 0) {
+                                report("raw machine code", line, numbuf);
+                            } else {
+                                report("inline assembly", line, numbuf);
+                            }
+                            findings = findings + 1;
+                        }
+                    }
+                }
+
+                if (word_is(buf, start, i, "sys_run") != 0) {
+                    if (j < len) {
+                        if (buf[j] == 40) {
+                            report("external command execution (sys_run)",
+                                   line_of(buf, start), numbuf);
+                            findings = findings + 1;
+                        }
+                    }
+                }
+
+                if ((word_is(buf, start, i, "arena") != 0) |
+                    (word_is(buf, start, i, "session") != 0)) {
+                    let d: u64 = j;
+                    let value: u64 = 0;
+                    let seen: u64 = 0;
+                    let digits: u64 = 1;
+                    while (digits != 0) {
+                        if (d < len) {
+                            if (is_digit(buf[d]) != 0) {
+                                value = value * 10 + (buf[d] - 48);
+                                seen = 1;
+                                d = d + 1;
+                            } else {
+                                digits = 0;
+                            }
+                        } else {
+                            digits = 0;
+                        }
+                    }
+                    if (seen != 0) {
+                        if (value > 65536) {
+                            if (word_is(buf, start, i, "arena") != 0) {
+                                report_alloc("arena", value,
+                                             line_of(buf, start), numbuf);
+                            } else {
+                                report_alloc("session", value,
+                                             line_of(buf, start), numbuf);
+                            }
+                            findings = findings + 1;
+                        }
+                    }
+                }
+
+                handled = 1;
+            }
+        }
+
+        if (handled == 0) {
+            i = i + 1;
+        }
+    }
+    ret findings;
+}
+
+fn main() -> u64 {
+    if (argc() < 2) {
+        write_str("usage: ess_audit <file.ess>\n");
+        ret 2;
+    }
+
+    let path: ptr<u8> = argv(1);
+
+    arena 262144 {
+        let buf: ptr<u8> = alloc(131072);
+        let numbuf: ptr<u8> = alloc(32);
+        let n: u64 = read_file(path, buf, 131072);
+
+        if (n < 0) {
+            write_str("ess_audit: cannot read ");
+            write_str(path);
+            write_str("\n");
+            ret 2;
+        }
+
+        let findings: u64 = audit(buf, n, numbuf);
+        if (findings == 0) {
+            write_str("ess_audit: clean\n");
+            ret 0;
+        }
+
+        write_str("ess_audit: ");
+        write_num(findings, numbuf);
+        write_str(" finding(s)\n");
+        ret 1;
+    }
+    ret 0;
+}
