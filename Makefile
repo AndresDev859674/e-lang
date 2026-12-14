@@ -6,11 +6,14 @@ BUILD_DIR := build
 TARGET := essc
 VM_TARGET := essvm
 
-SOURCES := $(wildcard $(SRC_DIR)/*.c)
-ESSC_SOURCES := $(filter-out $(SRC_DIR)/essvm.c,$(SOURCES))
+INCLUDES := -I$(SRC_DIR) -I$(SRC_DIR)/frontend -I$(SRC_DIR)/codegen \
+            -I$(SRC_DIR)/platform -I$(SRC_DIR)/vm
+
+SOURCES := $(wildcard $(SRC_DIR)/*.c $(SRC_DIR)/*/*.c)
+ESSC_SOURCES := $(filter-out $(SRC_DIR)/vm/essvm.c,$(SOURCES))
 OBJECTS := $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(ESSC_SOURCES))
-VM_OBJECTS := $(BUILD_DIR)/essvm.o $(BUILD_DIR)/vm.o \
-              $(BUILD_DIR)/bytecode.o $(BUILD_DIR)/common.o
+VM_OBJECTS := $(BUILD_DIR)/vm/essvm.o $(BUILD_DIR)/vm/vm.o \
+              $(BUILD_DIR)/vm/bytecode.o $(BUILD_DIR)/common.o
 
 .PHONY: all clean test bootstrap advanced test-advanced test-endian \
         test-targets test-cross test-x86-16 test-arm32 test-riscv64 \
@@ -24,11 +27,9 @@ $(TARGET): $(OBJECTS)
 $(VM_TARGET): $(VM_OBJECTS)
 	$(CC) $(CFLAGS) -o $@ $(VM_OBJECTS)
 
-$(BUILD_DIR)/%.o: $(SRC_DIR)/%.c | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -I$(SRC_DIR) -c -o $@ $<
-
-$(BUILD_DIR):
-	mkdir -p $(BUILD_DIR)
+$(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
 # Self-hosting bootstrap.
 bootstrap: $(TARGET)
