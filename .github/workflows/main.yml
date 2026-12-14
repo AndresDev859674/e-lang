@@ -1,0 +1,110 @@
+name: Build E//
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+
+jobs:
+  linux-windows:
+    name: Build (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-amd64
+            target: x86_64-linux-gnu
+          - name: linux-armv7
+            target: arm-linux-gnueabihf
+          - name: linux-arm64
+            target: aarch64-linux-gnu
+          - name: linux-riscv64
+            target: riscv64-linux-gnu
+          - name: windows-386
+            target: x86-windows-gnu
+            ext: .exe
+          - name: windows-amd64
+            target: x86_64-windows-gnu
+            ext: .exe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.0
+      - name: Build
+        run: make CC="zig cc -target ${{ matrix.target }}" TARGET="essc${{ matrix.ext }}" VM_TARGET="essvm${{ matrix.ext }}"
+
+  darwin:
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: darwin-arm64
+            runner: macos-latest
+            arch: arm64
+          - name: darwin-amd64
+            runner: macos-13
+            arch: x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: make CC="clang -arch ${{ matrix.arch }}"
+
+  freebsd:
+    name: Build (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: freebsd-amd64
+            arch: x86_64
+          - name: freebsd-arm64
+            arch: aarch64
+          - name: freebsd-riscv64
+            arch: riscv64
+    steps:
+      - uses: actions/checkout@v5
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          arch: ${{ matrix.arch }}
+          usesh: true
+          prepare: pkg install -y gmake
+          run: gmake CC="cc"
+
+  openbsd:
+    name: Build (openbsd-amd64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vmactions/openbsd-vm@v1
+        with:
+          usesh: true
+          prepare: pkg_add gmake
+          run: gmake CC="cc"
+
+  netbsd:
+    name: Build (netbsd-amd64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: vmactions/netbsd-vm@v1
+        with:
+          usesh: true
+          prepare: |
+            export PATH="/sbin:/usr/sbin:/bin:/usr/bin:/usr/pkg/sbin:/usr/pkg/bin:$PATH"
+            PKG_PATH="https://netbsd.org(uname -p)/$(uname -r | cut -d_ -f1)/All" pkg_add gmake || true
+          run: |
+            export PATH="/sbin:/usr/sbin:/bin:/usr/bin:/usr/pkg/sbin:/usr/pkg/bin:$PATH"
+            if command -v gmake >/dev/null 2>&1; then
+              gmake CC="gcc"
+            else
+              mkdir -p build
+              gcc -std=c99 -Wall -Wextra -pedantic -Isrc -Isrc/frontend -Isrc/codegen -Isrc/platform -Isrc/vm src/common.c src/main.c src/target.c src/frontend/*.c src/codegen/*.c src/platform/*.c src/vm/bytecode.c src/vm/vm.c -o essc
+              gcc -std=c99 -Wall -Wextra -pedantic -Isrc -Isrc/vm src/vm/essvm.c src/vm/vm.c src/vm/bytecode.c src/common.c -o essvm
+            fi
+
