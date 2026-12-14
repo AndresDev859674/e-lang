@@ -7,6 +7,7 @@
 **My answer to C++ and Rust is their lightness, despite also being a hybrid programming language, and their absolute speed. No dependencies, no libc, and no runtime :)**
 
 <p align="center">
+  <a href="https://github.com/AndresDev859674/e-lang/actions/workflows/main.yml"><img alt="Build Status" src="https://shields.io/github/actions/workflow/status/AndresDev859674/e-lang/main.yml?branch=master&style=flat&labelColor=111111&logo=github&logoColor=grey"></a>
   <img src="https://shields.io/badge/release-0.3.0-46B884?style=flat&labelColor=111111"></a>
   <a href="LICENSE"><img alt="License: GPL v3" src="https://shields.io/badge/license-GPL%20v3-46B884?style=flat&labelColor=111111"></a>
 </p>
