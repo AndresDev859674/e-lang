@@ -26,18 +26,21 @@ jobs:
             --dir artifacts
           find artifacts -type f \( -name "*.tar.gz" -o -name "*.zip" \) -exec mv {} artifacts/ \;
 
-      - name: Create Release
+      - name: Update Nightly Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           HEAD_SHA="${{ github.event.workflow_run.head_sha }}"
-          DATE=$(date -u +%Y-%m-%d)
           SHORT_SHA=$(echo "$HEAD_SHA" | cut -c1-7)
-          TAG="nightly-${DATE}-${SHORT_SHA}"
+          DATE=$(date -u +%Y-%m-%d)
+          TAG="nightly"
           TITLE="e-lang-${DATE} (${SHORT_SHA})"
-          gh release create "$TAG" artifacts/*.tar.gz artifacts/*.zip \
+          gh release delete "$TAG" --yes --cleanup-tag --repo "${{ github.repository }}" || true
+          gh release create "$TAG" artifacts/*/* \
             --repo "${{ github.repository }}" \
             --target "$HEAD_SHA" \
             --title "$TITLE" \
-            --notes "Automated release for commit \`${SHORT_SHA}\` (${DATE}) built by \`Build E//\`." \
+            --notes "Latest automated build for commit \`${SHORT_SHA}\` (${DATE})." \
             --prerelease
+
+
