@@ -168,7 +168,30 @@ $ ./essc build
 6 120
 ```
 
-The script runs with the directory containing `build.ess` as its working directory, so source paths, the output directory, and `build_run` commands are all project-relative. See [`examples/project_demo/`](examples/project_demo) for a complete multi-file project (`build.ess`, `main.ess`, `math_utils.ess`).
+The script runs with the directory containing `build.ess` as its working directory, so source paths, the output directory, and `build_run` commands are all project-relative. See [`demos/project_demo/`](demos/project_demo) for a complete multi-file project (`build.ess`, `main.ess`, `math_utils.ess`).
+
+### Static auditing with `tools/ess_audit.ess`
+
+[`tools/ess_audit.ess`](tools/ess_audit.ess) is a zero-dependency source scanner written in E// using user-defined functions, typed parameters, and the unary `-`, `!`, and `~` operators. It walks a `.ess` file, skips comments and string literals, and reports:
+
+- `raw { ... }` machine-code blocks,
+- `asm { ... }` inline assembly,
+- `sys_run(...)` external command execution,
+- `arena`/`session` reservations larger than 65536 bytes.
+
+```console
+$ ./essc tools/ess_audit.ess -o build/ess_audit
+$ ./build/ess_audit examples/hello.ess
+ess_audit: clean
+$ ./build/ess_audit examples/hw_test.ess
+ess_audit: raw machine code at line 24
+ess_audit: inline assembly at line 28
+ess_audit: 2 finding(s)
+$ echo $?
+1
+```
+
+It exits `0` when clean, `1` when findings exist, and `2` on usage or file errors. `make test-tools` checks both the clean and risky cases. An optional [`tools/build.ess`](tools/build.ess) builds it through the native runner with `essc build -f tools/build.ess`.
 
 ### Targets
 
@@ -252,7 +275,7 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | `examples/use_test.ess` | `use "..."` source inclusion + shared `bitstruct` | `use ok` |
 | `examples/use_lib.ess` | included `.ess` library | attached by `use_test.ess` |
 | `examples/fn_calls_test.ess` | parameters, nested calls, recursion, unary `- ! ~` | `30 55 3628800 7 18446744073709551615 1 0` |
-| `examples/project_demo/` | `build.ess` + `main.ess` + `math_utils.ess` | `6 120` via `essc build` |
+| `demos/project_demo/` | `build.ess` + `main.ess` + `math_utils.ess` | `6 120` via `essc build` |
 
 Concrete outputs:
 
@@ -408,6 +431,8 @@ The commonly quoted “~14 ms” and “12 KB self-hosted compiler” are theref
 │       └── essvm.c          # standalone VM entry point
 ├── src_ess/essc.ess         # self-hosted bootstrap compiler written in E//
 ├── examples/                # apps, hardware, network, and negative examples
+├── demos/                   # multi-file demo projects (project_demo)
+├── tools/                   # E//-written developer tools (static safety auditor)
 ├── tests/                   # negative tests and the TCP test client
 ├── docs/                    # the knowledge base
 ├── releases/                # per-version release notes (reStructuredText)
