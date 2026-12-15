@@ -2,7 +2,7 @@ name: Build E//
 
 on:
   push:
-    branches: [ master ]
+    branches: [ master, '**' ]
   pull_request:
     branches: [ master ]
 
@@ -40,11 +40,32 @@ jobs:
         run: make CC="zig cc -target ${{ matrix.target }}" TARGET="essc${{ matrix.ext }}" VM_TARGET="essvm${{ matrix.ext }}"
       - name: Package Artifact
         run: |
-          mkdir -p release_assets
+          mkdir -p pkg_dir release_assets
+          cp essc${{ matrix.ext }} essvm${{ matrix.ext }} LICENSE README.md pkg_dir/
           if [ "${{ matrix.ext }}" = ".exe" ]; then
-            zip -j release_assets/e-lang-${{ matrix.name }}.zip essc.exe essvm.exe LICENSE README.md
+            if [ "${{ matrix.name }}" = "windows-amd64" ]; then
+              NASM_ARCH="win64"
+              ZIG_ARCH="x86_64"
+            else
+              NASM_ARCH="win32"
+              ZIG_ARCH="x86"
+            fi
+            NASM_HOST="https://www.nasm.us"
+            NASM_PATH="/pub/nasm/releasebuilds/2.16.03/${NASM_ARCH}/nasm-2.16.03-${NASM_ARCH}.zip"
+            ZIG_HOST="https://ziglang.org"
+            ZIG_PATH="/download/0.14.0/zig-windows-${ZIG_ARCH}-0.14.0.zip"
+            curl -fSL "${NASM_HOST}${NASM_PATH}" -o nasm.zip
+            unzip -q nasm.zip
+            cp nasm-2.16.03/nasm.exe pkg_dir/
+            cp nasm-2.16.03/LICENSE pkg_dir/LICENSE.nasm
+            curl -fSL "${ZIG_HOST}${ZIG_PATH}" -o zig.zip
+            unzip -q zig.zip
+            cp zig-windows-${ZIG_ARCH}-0.14.0/zig.exe pkg_dir/
+            cp -r zig-windows-${ZIG_ARCH}-0.14.0/lib pkg_dir/
+            cp zig-windows-${ZIG_ARCH}-0.14.0/LICENSE pkg_dir/LICENSE.zig
+            (cd pkg_dir && zip -qr ../release_assets/e-lang-${{ matrix.name }}.zip .)
           else
-            tar -czf release_assets/e-lang-${{ matrix.name }}.tar.gz essc essvm LICENSE README.md
+            tar -czf release_assets/e-lang-${{ matrix.name }}.tar.gz -C pkg_dir .
           fi
       - uses: actions/upload-artifact@v6
         with:

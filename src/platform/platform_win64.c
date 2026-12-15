@@ -265,30 +265,7 @@ void platform_win64_emit_arena_helpers(FILE *out)
 int platform_win64_assemble_and_link(const char *asm_path, const char *obj_path,
                                      const char *exe_path)
 {
-    char *qasm = ess_shell_quote(asm_path);
-    char *qobj = ess_shell_quote(obj_path);
-    char *qexe = ess_shell_quote(exe_path);
-    char command[4096];
-    int ok = 0;
-
-    if (qasm == NULL || qobj == NULL || qexe == NULL) {
-        fprintf(stderr, "essc: out of memory while preparing the link command\n");
-        goto done;
-    }
-    snprintf(command, sizeof(command),
-             "nasm -f win64 %s -o %s && "
-             "ld -m i386pep -e _start -o %s %s -lkernel32",
-             qasm, qobj, qexe, qobj);
-    ok = ess_run_command(command);
-    if (!ok) {
-        fprintf(stderr, "essc: nasm/ld failed for win64\n");
-    }
-
-done:
-    free(qasm);
-    free(qobj);
-    free(qexe);
-    return ok;
+    return ess_windows_assemble_and_link(asm_path, obj_path, exe_path, 1);
 }
 
 const EssPlatformOps platform_win64_ops = {
