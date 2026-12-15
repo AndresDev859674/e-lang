@@ -41,7 +41,10 @@ void platform_win32_emit_program_entry(FILE *out, const char *entry_label)
     fprintf(out, "ess_argv: dd 0\n");
     fprintf(out, "section .text\n");
     fprintf(out, "global _main\n");
+    fprintf(out, "global _mainCRTStartup\n");
+    fprintf(out, "global main\n");
     fprintf(out, "_main:\n");
+    fprintf(out, "_mainCRTStartup:\n");
     fprintf(out, "    push ebp\n");
     fprintf(out, "    mov ebp, esp\n");
     fprintf(out, "    push ebx\n");

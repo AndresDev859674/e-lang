@@ -41,7 +41,10 @@ void platform_win64_emit_program_entry(FILE *out, const char *entry_label)
     fprintf(out, "ess_argc: dq 0\n");
     fprintf(out, "ess_argv: dq 0\n");
     fprintf(out, "section .text\n");
+    fprintf(out, "global main\n");
+    fprintf(out, "global mainCRTStartup\n");
     fprintf(out, "global _start\n");
+    fprintf(out, "mainCRTStartup:\n");
     fprintf(out, "_start:\n");
     fprintf(out, "    push rbp\n");
     fprintf(out, "    mov rbp, rsp\n");

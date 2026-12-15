@@ -28,9 +28,17 @@ jobs:
           - name: windows-386
             target: x86-windows-gnu
             ext: .exe
+          - name: windows-386-minimal
+            target: x86-windows-gnu
+            ext: .exe
+            minimal: true
           - name: windows-amd64
             target: x86_64-windows-gnu
             ext: .exe
+          - name: windows-amd64-minimal
+            target: x86_64-windows-gnu
+            ext: .exe
+            minimal: true
     steps:
       - uses: actions/checkout@v6
       - uses: goto-bus-stop/setup-zig@v2
@@ -43,26 +51,28 @@ jobs:
           mkdir -p pkg_dir release_assets
           cp essc${{ matrix.ext }} essvm${{ matrix.ext }} LICENSE README.md pkg_dir/
           if [ "${{ matrix.ext }}" = ".exe" ]; then
-            if [ "${{ matrix.name }}" = "windows-amd64" ]; then
-              NASM_ARCH="win64"
-              ZIG_ARCH="x86_64"
-            else
-              NASM_ARCH="win32"
-              ZIG_ARCH="x86"
+            if [ "${{ matrix.minimal }}" != "true" ]; then
+              if [ "${{ matrix.name }}" = "windows-amd64" ]; then
+                NASM_ARCH="win64"
+                ZIG_ARCH="x86_64"
+              else
+                NASM_ARCH="win32"
+                ZIG_ARCH="x86"
+              fi
+              NASM_HOST="https://www.nasm.us"
+              NASM_PATH="/pub/nasm/releasebuilds/2.16.03/${NASM_ARCH}/nasm-2.16.03-${NASM_ARCH}.zip"
+              ZIG_HOST="https://ziglang.org"
+              ZIG_PATH="/download/0.14.0/zig-windows-${ZIG_ARCH}-0.14.0.zip"
+              curl -fSL "${NASM_HOST}${NASM_PATH}" -o nasm.zip
+              unzip -q nasm.zip
+              cp nasm-2.16.03/nasm.exe pkg_dir/
+              cp nasm-2.16.03/LICENSE pkg_dir/LICENSE.nasm
+              curl -fSL "${ZIG_HOST}${ZIG_PATH}" -o zig.zip
+              unzip -q zig.zip
+              cp zig-windows-${ZIG_ARCH}-0.14.0/zig.exe pkg_dir/
+              cp -r zig-windows-${ZIG_ARCH}-0.14.0/lib pkg_dir/
+              cp zig-windows-${ZIG_ARCH}-0.14.0/LICENSE pkg_dir/LICENSE.zig
             fi
-            NASM_HOST="https://www.nasm.us"
-            NASM_PATH="/pub/nasm/releasebuilds/2.16.03/${NASM_ARCH}/nasm-2.16.03-${NASM_ARCH}.zip"
-            ZIG_HOST="https://ziglang.org"
-            ZIG_PATH="/download/0.14.0/zig-windows-${ZIG_ARCH}-0.14.0.zip"
-            curl -fSL "${NASM_HOST}${NASM_PATH}" -o nasm.zip
-            unzip -q nasm.zip
-            cp nasm-2.16.03/nasm.exe pkg_dir/
-            cp nasm-2.16.03/LICENSE pkg_dir/LICENSE.nasm
-            curl -fSL "${ZIG_HOST}${ZIG_PATH}" -o zig.zip
-            unzip -q zig.zip
-            cp zig-windows-${ZIG_ARCH}-0.14.0/zig.exe pkg_dir/
-            cp -r zig-windows-${ZIG_ARCH}-0.14.0/lib pkg_dir/
-            cp zig-windows-${ZIG_ARCH}-0.14.0/LICENSE pkg_dir/LICENSE.zig
             (cd pkg_dir && zip -qr ../release_assets/e-lang-${{ matrix.name }}.zip .)
           else
             tar -czf release_assets/e-lang-${{ matrix.name }}.tar.gz -C pkg_dir .

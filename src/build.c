@@ -708,13 +708,24 @@ static int run_manifest(Build *b, const char *essc_path)
         size_t o;
         char *command;
         size_t used;
+        int n;
 
         for (o = 0; o < b->option_count; ++o) {
             cap += 4 * (strlen(b->options[o]) + 4);
         }
         command = (char *)ess_malloc(cap);
-        used = (size_t)snprintf(command, cap, "%s %s -o %s",
-                               quoted_essc, quoted_src, quoted_out);
+        n = snprintf(command, cap, "%s %s -o %s",
+                     quoted_essc, quoted_src, quoted_out);
+        if (n < 0 || (size_t)n >= cap) {
+            fprintf(stderr, "essc build: command line too long\n");
+            free(quoted_essc);
+            free(quoted_src);
+            free(quoted_out);
+            free(command);
+            free(output);
+            return 0;
+        }
+        used = (size_t)n;
         if (b->target != NULL) {
             char target_flag[256];
             char *quoted_target;
@@ -725,15 +736,33 @@ static int run_manifest(Build *b, const char *essc_path)
                          b->target);
             }
             quoted_target = quote_arg(target_flag);
-            used += (size_t)snprintf(command + used, cap - used, " %s",
-                                    quoted_target);
+            n = snprintf(command + used, cap - used, " %s", quoted_target);
             free(quoted_target);
+            if (n < 0 || (size_t)n >= cap - used) {
+                fprintf(stderr, "essc build: command line too long\n");
+                free(quoted_essc);
+                free(quoted_src);
+                free(quoted_out);
+                free(command);
+                free(output);
+                return 0;
+            }
+            used += (size_t)n;
         }
         for (o = 0; o < b->option_count; ++o) {
             char *quoted_opt = quote_arg(b->options[o]);
-            used += (size_t)snprintf(command + used, cap - used, " %s",
-                                    quoted_opt);
+            n = snprintf(command + used, cap - used, " %s", quoted_opt);
             free(quoted_opt);
+            if (n < 0 || (size_t)n >= cap - used) {
+                fprintf(stderr, "essc build: command line too long\n");
+                free(quoted_essc);
+                free(quoted_src);
+                free(quoted_out);
+                free(command);
+                free(output);
+                return 0;
+            }
+            used += (size_t)n;
         }
         printf("  build %s\n", b->exe_names[i]);
         fflush(stdout);
