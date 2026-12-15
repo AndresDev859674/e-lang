@@ -358,33 +358,49 @@ test-mips-ppc-asm: $(TARGET)
 test-win32: $(TARGET)
 	@mkdir -p $(BUILD_DIR)/targets
 	@./$(TARGET) --target=win32 --emit-asm examples/hello.ess \
-	  -o $(BUILD_DIR)/targets/hello_win32 || true
+	  -o $(BUILD_DIR)/targets/hello_win32
+	@test -s $(BUILD_DIR)/targets/hello_win32.exe
+	@file $(BUILD_DIR)/targets/hello_win32.exe | grep -q 'PE32 executable'
 	@test -s $(BUILD_DIR)/targets/hello_win32.exe.asm
 	@grep -q '_GetStdHandle@4' $(BUILD_DIR)/targets/hello_win32.exe.asm
 	@grep -q '_WriteFile@20' $(BUILD_DIR)/targets/hello_win32.exe.asm
 	@grep -q '_ExitProcess@4' $(BUILD_DIR)/targets/hello_win32.exe.asm
 	@./$(TARGET) --target=win32 --emit-asm examples/arena_test.ess \
-	  -o $(BUILD_DIR)/targets/arena_win32 || true
+	  -o $(BUILD_DIR)/targets/arena_win32
 	@test -s $(BUILD_DIR)/targets/arena_win32.exe.asm
 	@grep -q '_VirtualAlloc@16' $(BUILD_DIR)/targets/arena_win32.exe.asm
 	@grep -q '_VirtualFree@12' $(BUILD_DIR)/targets/arena_win32.exe.asm
-	@echo "win32 check passed: NASM -f win32 + kernel32 stdcall emitted"
+	@if command -v wine >/dev/null 2>&1; then \
+	  out=$$(timeout 25 wine $(BUILD_DIR)/targets/hello_win32.exe 2>/dev/null); \
+	  test "$$out" = "Hello World!" && \
+	    echo "win32 test passed: builtin PE linker + Wine execution"; \
+	else \
+	  echo "win32 test passed: builtin PE linker (Wine not installed)"; \
+	fi
 
 test-win64: $(TARGET)
 	@mkdir -p $(BUILD_DIR)/targets
 	@./$(TARGET) --target=win64 --emit-asm examples/hello.ess \
-	  -o $(BUILD_DIR)/targets/hello_win64 || true
+	  -o $(BUILD_DIR)/targets/hello_win64
+	@test -s $(BUILD_DIR)/targets/hello_win64.exe
+	@file $(BUILD_DIR)/targets/hello_win64.exe | grep -q 'PE32+ executable'
 	@test -s $(BUILD_DIR)/targets/hello_win64.exe.asm
 	@grep -q 'GetStdHandle' $(BUILD_DIR)/targets/hello_win64.exe.asm
 	@grep -q 'WriteFile' $(BUILD_DIR)/targets/hello_win64.exe.asm
 	@grep -q 'ExitProcess' $(BUILD_DIR)/targets/hello_win64.exe.asm
 	@grep -q 'sub rsp, 32' $(BUILD_DIR)/targets/hello_win64.exe.asm
 	@./$(TARGET) --target=win64 --emit-asm examples/arena_test.ess \
-	  -o $(BUILD_DIR)/targets/arena_win64 || true
+	  -o $(BUILD_DIR)/targets/arena_win64
 	@test -s $(BUILD_DIR)/targets/arena_win64.exe.asm
 	@grep -q 'VirtualAlloc' $(BUILD_DIR)/targets/arena_win64.exe.asm
 	@grep -q 'VirtualFree' $(BUILD_DIR)/targets/arena_win64.exe.asm
-	@echo "win64 check passed: NASM -f win64 + kernel32 + MS x64 frame emitted"
+	@if command -v wine >/dev/null 2>&1; then \
+	  out=$$(timeout 25 wine $(BUILD_DIR)/targets/hello_win64.exe 2>/dev/null); \
+	  test "$$out" = "Hello World!" && \
+	    echo "win64 test passed: builtin PE linker + Wine execution"; \
+	else \
+	  echo "win64 test passed: builtin PE linker (Wine not installed)"; \
+	fi
 
 test-mips-ppc: test-mips-ppc-asm
 

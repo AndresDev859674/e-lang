@@ -12,6 +12,7 @@
 #include "platform.h"
 #include "platform_internal.h"
 #include "target.h"
+#include "toolchain.h"
 #include "vm.h"
 
 #include <stdio.h>
@@ -24,8 +25,27 @@ static void usage(FILE *stream)
             "usage: essc <input.ess> [-o output] "
             "[--target=x86_64-linux|x86_64-freestanding|x86_32|x86_16|arm32|riscv64|win32|win64|mips32|mips64|ppc32|ppc64] "
             "[--endian=little|big] [--org=addr] [--boot] "
+            "[--linker=builtin|zig|ld] "
             "[--emit-asm | --emit-bytecode | --vm]\n"
             "       essc build [-f build.ess]\n");
+}
+
+static int select_linker(const char *name)
+{
+    if (strcmp(name, "builtin") == 0) {
+        ess_linker_select(ESS_LINKER_BUILTIN);
+        return 1;
+    }
+    if (strcmp(name, "zig") == 0) {
+        ess_linker_select(ESS_LINKER_ZIG);
+        return 1;
+    }
+    if (strcmp(name, "ld") == 0) {
+        ess_linker_select(ESS_LINKER_LD);
+        return 1;
+    }
+    fprintf(stderr, "essc: unknown linker '%s' (use builtin, zig, or ld)\n", name);
+    return 0;
 }
 
 static char *read_source(const char *path, size_t *out_length)
@@ -123,6 +143,18 @@ int main(int argc, char **argv)
             vm_mode = 1;
         } else if (strcmp(argv[i], "--boot") == 0) {
             boot_sector = 1;
+        } else if (strncmp(argv[i], "--linker=", 9) == 0) {
+            if (!select_linker(argv[i] + 9)) {
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--linker") == 0) {
+            if (++i >= argc) {
+                fprintf(stderr, "essc: --linker needs builtin, zig, or ld\n");
+                return 1;
+            }
+            if (!select_linker(argv[i])) {
+                return 1;
+            }
         } else if (strncmp(argv[i], "--target=", 9) == 0) {
             target_name = argv[i] + 9;
         } else if (strcmp(argv[i], "--target") == 0) {

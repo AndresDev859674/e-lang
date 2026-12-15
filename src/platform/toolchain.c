@@ -1,5 +1,7 @@
 #include "toolchain.h"
 
+#include "pe_linker.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -86,4 +88,77 @@ int ess_tool_available(const char *name)
 int ess_run_command(const char *command)
 {
     return system(command) == 0;
+}
+
+static int linker_explicit = 0;
+static EssLinkerKind linker_kind = ESS_LINKER_BUILTIN;
+
+void ess_linker_select(EssLinkerKind kind)
+{
+    linker_kind = kind;
+    linker_explicit = 1;
+}
+
+EssLinkerKind ess_linker_selected(void)
+{
+    if (!linker_explicit) {
+        const char *env = getenv("ESS_LINKER");
+        if (env != NULL) {
+            if (strcmp(env, "ld") == 0) {
+                return ESS_LINKER_LD;
+            }
+            if (strcmp(env, "zig") == 0) {
+                return ESS_LINKER_ZIG;
+            }
+            if (strcmp(env, "builtin") == 0) {
+                return ESS_LINKER_BUILTIN;
+            }
+        }
+    }
+    return linker_kind;
+}
+
+int ess_link_windows(const char *obj_path, const char *exe_path, int is_64,
+                     char *err, size_t err_size)
+{
+    EssLinkerKind kind = ess_linker_selected();
+    char *qobj;
+    char *qexe;
+    char command[4096];
+    int ok;
+
+    if (kind == ESS_LINKER_BUILTIN) {
+        return pe_link_coff(obj_path, exe_path, is_64, err, err_size);
+    }
+
+    qobj = ess_shell_quote(obj_path);
+    qexe = ess_shell_quote(exe_path);
+    if (qobj == NULL || qexe == NULL) {
+        free(qobj);
+        free(qexe);
+        if (err_size > 0) {
+            snprintf(err, err_size, "out of memory while preparing the link command");
+        }
+        return 0;
+    }
+
+    if (kind == ESS_LINKER_ZIG) {
+        snprintf(command, sizeof(command),
+                 "zig cc -target %s -o %s %s -lkernel32",
+                 is_64 ? "x86_64-windows-gnu" : "x86-windows-gnu",
+                 qexe, qobj);
+    } else {
+        snprintf(command, sizeof(command),
+                 "ld -m %s -e %s -o %s %s -lkernel32",
+                 is_64 ? "i386pep" : "i386pe",
+                 is_64 ? "_start" : "_main", qexe, qobj);
+    }
+    ok = ess_run_command(command);
+    if (!ok && err_size > 0) {
+        snprintf(err, err_size, "%s linker failed",
+                 kind == ESS_LINKER_ZIG ? "zig" : "ld");
+    }
+    free(qobj);
+    free(qexe);
+    return ok;
 }

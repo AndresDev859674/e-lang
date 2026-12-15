@@ -26,9 +26,9 @@ E// keeps OS and object-format details behind ``src/platform.h``, and keeps the 
 +-----------------------------------------------+----------------------+------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------+
 | RISC-V 64 (``riscv64``)                       | implemented          | ELF64 at ``0x80000000``                                                            | ``riscv64-elf-as`` + ``riscv64-elf-ld`` (falls back from ``riscv64-linux-gnu-*``) |
 +-----------------------------------------------+----------------------+------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------+
-| Windows 32-bit (``win32``)                    | implemented          | PE32 executable (``.exe``), kernel32.dll                                           | ``nasm -f win32`` + ``ld -m i386pe``; MSYS2/MinGW; stdcall                        |
+| Windows 32-bit (``win32``)                    | implemented          | PE32 executable (``.exe``), kernel32.dll                                           | ``nasm -f win32`` + builtin PE linker (``ld`` or ``zig``)                         |
 +-----------------------------------------------+----------------------+------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------+
-| Windows 64-bit (``win64``)                    | implemented          | PE32+ executable (``.exe``), kernel32.dll                                          | ``nasm -f win64`` + ``ld -m i386pep``; Microsoft x64 + shadow                     |
+| Windows 64-bit (``win64``)                    | implemented          | PE32+ executable (``.exe``), kernel32.dll                                          | ``nasm -f win64`` + builtin PE linker (``ld`` or ``zig``)                         |
 +-----------------------------------------------+----------------------+------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------+
 | MIPS32 (``mips32``)                           | implemented          | ELF32 big-endian Linux MIPS                                                        | ``mips-linux-gnu-as`` + ``mips-linux-gnu-ld``; delay slots                        |
 +-----------------------------------------------+----------------------+------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------+
@@ -43,7 +43,7 @@ E// keeps OS and object-format details behind ``src/platform.h``, and keeps the 
 
 The non-x86-64 backends implement the core language: integers, pointers, arithmetic and comparisons, ``if``/``while``, arenas with ``alloc``, indexed byte/word/dword access, ``raw``, ``asm``, and target-appropriate output via ``sys_write``. Session-backed ``str``/``vec<T>`` and the socket/process helpers remain available only on the x86-64 backends; other targets reject those constructs with a one-line diagnostic. The x86-16 backend additionally truncates values to 16 bits and rejects 32/64-bit memory accesses.
 
-The compiler itself is hosted C99. On POSIX-like hosts it needs ``nasm`` + ``ld`` for the native target; on Windows hosts, build under MSYS2/MinGW (``_WIN32``, with ``_WIN64`` on 64-bit hosts) with NASM + ``ld`` and ``kernel32.dll``. The default target is ``x86_64-linux`` on POSIX, ``win64`` on 64-bit Windows, and ``win32`` on 32-bit Windows. The *generated* programs are what the target table describes.
+The compiler itself is hosted C99. On POSIX-like hosts it needs ``nasm`` for the native x86 target and ``ld`` for ELF targets; Windows targets use the built-in PE linker by default, so only ``nasm`` is required (``--linker=ld`` or ``--linker=zig`` selects an external linker). On Windows hosts, build under MSYS2/MinGW (``_WIN32``, with ``_WIN64`` on 64-bit hosts) with NASM and ``kernel32.dll``. The default target is ``x86_64-linux`` on POSIX, ``win64`` on 64-bit Windows, and ``win32`` on 32-bit Windows. The *generated* programs are what the target table describes.
 
 Windows targets
 ~~~~~~~~~~~~~~~
@@ -51,19 +51,47 @@ Windows targets
 ``win32`` reuses ``codegen_x86_32``; ``win64`` reuses ``codegen_x86_64`` with
 ``codegen_x86_64_set_ms_abi(1)``.
 
-* **win32**: NASM ``-f win32``; ``ld -m i386pe -e _main ... -lkernel32``;
+* **win32**: NASM ``-f win32``; the built-in PE linker by default
+  (``--linker=ld`` uses ``ld -m i386pe -e _main ... -lkernel32``);
   process entry ``_main``; Win32 API symbols are ``_Name@N`` stdcall
   (e.g. ``_GetStdHandle@4``, ``_WriteFile@20``, ``_VirtualAlloc@16``,
   ``_VirtualFree@12``, ``_ExitProcess@4``); arguments are pushed right-to-left
   and callee-popped; output is PE ``.exe``. Verified shapes are
   ``examples/hello.ess`` and ``examples/arena_test.ess`` with ``--emit-asm``
-  and, when MinGW binutils are present, object/PE linking.
-* **win64**: NASM ``-f win64``; ``ld -m i386pep -e _start ... -lkernel32``;
+  and PE linking, plus Wine execution when available.
+* **win64**: NASM ``-f win64``; the built-in PE linker by default
+  (``--linker=ld`` uses ``ld -m i386pep -e _start ... -lkernel32``);
   Microsoft x64 ABI: RCX/RDX/R8/R9 integer args, stack args above shadow,
   32-byte shadow space, 16-byte stack alignment; kernel32.dll imports are
   undecorated (``GetStdHandle``, ``WriteFile``, ``VirtualAlloc``,
   ``VirtualFree``, ``ExitProcess``, ``CreateFileA``, ``ReadFile``,
   ``CloseHandle``); output is PE32+ ``.exe``.
+
+Built-in PE linker
+~~~~~~~~~~~~~~~~~~
+
+``src/platform/pe_linker.c`` (``pe_link_coff``) is a strict-C99 COFF reader
+and PE32/PE32+ writer. It parses the NASM object's section table, symbol table
+(with auxiliary entries), and relocation records; aggregates ``.text``,
+``.data``, ``.rdata``/``.rodata``, and ``.bss``; applies AMD64
+``REL32``/``ADDR64``/``ADDR32``/``ADDR32NB`` (including ``REL32_1``..``REL32_5``)
+and i386 ``DIR32``/``DIR32NB``/``REL32`` relocations; resolves the entry
+symbol (``_start`` for win64, ``_main`` for win32, with ``main`` fallbacks);
+and emits a PE image with one kernel32 import descriptor, INT, IAT,
+hint/name entries, and per-import jump thunks (``jmp [IAT]`` on i386,
+``jmp [rip+disp]`` on x86-64).
+
+Linker selection is ``--linker=builtin|zig|ld`` (also ``ESS_LINKER``), with
+``builtin`` as the default; ``src/platform/toolchain.c`` owns the dispatch
+(``ess_link_windows``). Windows release packages come in three shapes:
+
+* **standard** (``windows-amd64``, ``windows-386``): ``essc.exe``,
+  ``essvm.exe``, ``nasm.exe``, ``LICENSE.nasm``, ``LICENSE``, ``README.md``.
+* **-zig** (``windows-amd64-zig``, ``windows-386-zig``): the standard set plus
+  ``zig.exe``, ``LICENSE.zig``, and a minimal ``zig/lib/std/`` marker
+  directory (the full Zig library tree is not bundled).
+* **-minimal** (``windows-amd64-minimal``, ``windows-386-minimal``):
+  ``essc.exe``, ``essvm.exe``, ``LICENSE``, ``README.md`` only.
 
 Syscall-backed core, arenas (``VirtualAlloc``/``VirtualFree`` on Windows,
 static checkpoint arenas on MIPS/PowerPC where noted by the platform layer),
