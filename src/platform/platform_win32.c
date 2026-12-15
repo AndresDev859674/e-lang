@@ -270,28 +270,29 @@ int platform_win32_assemble_and_link(const char *asm_path, const char *obj_path,
 {
     char *qasm = ess_shell_quote(asm_path);
     char *qobj = ess_shell_quote(obj_path);
-    char *qexe = ess_shell_quote(exe_path);
     /* 4 KiB holds any realistic generated command line. */
     char command[4096];
+    char err[256];
     int ok = 0;
 
-    if (qasm == NULL || qobj == NULL || qexe == NULL) {
+    if (qasm == NULL || qobj == NULL) {
         fprintf(stderr, "essc: out of memory while preparing the link command\n");
         goto done;
     }
-    snprintf(command, sizeof(command),
-             "nasm -f win32 %s -o %s && "
-             "ld -m i386pe -e _main -o %s %s -lkernel32",
-             qasm, qobj, qexe, qobj);
-    ok = ess_run_command(command);
+    snprintf(command, sizeof(command), "nasm -f win32 %s -o %s", qasm, qobj);
+    if (!ess_run_command(command)) {
+        fprintf(stderr, "essc: nasm failed for win32\n");
+        goto done;
+    }
+    err[0] = '\0';
+    ok = ess_link_windows(obj_path, exe_path, 0, err, sizeof(err));
     if (!ok) {
-        fprintf(stderr, "essc: nasm/ld failed for win32\n");
+        fprintf(stderr, "essc: %s\n", err[0] != '\0' ? err : "PE link failed for win32");
     }
 
 done:
     free(qasm);
     free(qobj);
-    free(qexe);
     return ok;
 }
 

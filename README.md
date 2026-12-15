@@ -68,8 +68,8 @@ Read the full rationale in [`docs/01-PHILOSOPHY.rst`](docs/01-PHILOSOPHY.rst).
 ### Requirements
 
 - A POSIX-like host with `gcc` (strict C99), `nasm`, and `ld`
-- Windows hosts: MSYS2/MinGW (`_WIN32`, incl. `_WIN64`), `nasm`, `ld`, and `kernel32.dll`; 32-bit hosts default to `win32`, 64-bit hosts default to `win64`
-- Optional cross-toolchains for other targets: `arm-none-eabi-as`/`ld`, `riscv64-elf-as`/`ld` (or `riscv64-linux-gnu-*`), `mips-linux-gnu-*`, `mips64-linux-gnuabi64-*`, `powerpc-linux-gnu-*`, `powerpc64-linux-gnu-*`, MinGW `i686-w64-mingw32-*` / `x86_64-w64-mingw32-*`
+- Windows hosts: MSYS2/MinGW (`_WIN32`, incl. `_WIN64`) and `nasm`; the built-in C99 PE linker needs no `ld`. Use `--linker=ld` (or `ESS_LINKER=ld`) for GNU `ld`, and `--linker=zig` for `zig cc`. 32-bit hosts default to `win32`, 64-bit hosts default to `win64`
+- Optional cross-toolchains for other targets: `arm-none-eabi-as`/`ld`, `riscv64-elf-as`/`ld` (or `riscv64-linux-gnu-*`), `mips-linux-gnu-*`, `mips64-linux-gnuabi64-*`, `powerpc-linux-gnu-*`, `powerpc64-linux-gnu-*`; MinGW `i686-w64-mingw32-*` / `x86_64-w64-mingw32-*` only when Windows targets are linked with `--linker=ld`
 - Optional `qemu-system-arm`, `qemu-system-riscv64`, `qemu-system-i386`, `qemu-mips`, `qemu-mips64`, `qemu-ppc`, `qemu-ppc64`, and Wine for cross-target runtime checks
 - Python 3 only for the optional TCP integration test
 
@@ -112,7 +112,7 @@ $ paru -S essc-git
 ### CLI
 
 ```text
-usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--org=addr] [--boot] [--emit-asm | --emit-bytecode | --vm]
+usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--org=addr] [--boot] [--linker=builtin|zig|ld] [--emit-asm | --emit-bytecode | --vm]
        essc build [-f build.ess]
 ```
 
@@ -124,6 +124,7 @@ usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--o
 | `--endian=big` | Default byte order for unannotated multi-byte values. |
 | `--org=<addr>` | x86-16 load address; default `0x100` (`.COM`) or `0x7C00` with `--boot`. |
 | `--boot` | x86-16: pad to 512 bytes and append the `55 AA` boot signature. |
+| `--linker=builtin\|zig\|ld` | Windows PE linker. `builtin` (default) is the in-process C99 COFF/PE linker; `ld` and `zig` are optional external linkers. Also settable with `ESS_LINKER`. |
 | `--emit-asm` | Keep the generated `<output>.asm` next to the executable. |
 | `--emit-bytecode` | Write an `.essb` bytecode file instead of a native binary. |
 | `--vm` | Compile to bytecode and execute it immediately. |
@@ -203,8 +204,8 @@ It exits `0` when clean, `1` when findings exist, and `2` on usage or file error
 | `x86_16` | Flat binary | BIOS `int 10h` teletype; `int 20h`/halt exit | 16-bit values, `.COM` or boot sector. |
 | `arm32` | ELF32 @ `0x10000` | PL011 UART0 MMIO | GNU as; `rev` swaps; `arm-none-eabi-*`. |
 | `riscv64` | ELF64 @ `0x80000000` | NS16550 UART MMIO | GNU as; shift/mask swaps; `riscv64-elf-*`. |
-| `win32` | PE32 `.exe` | Windows `kernel32.dll` (`GetStdHandle`, `WriteFile`, `VirtualAlloc`, `VirtualFree`, `ExitProcess`, ...); stdcall | NASM `-f win32` + `ld -m i386pe`; `_main`; `_Name@N`. On Windows, `_WIN32` + 32-bit hosts default here. |
-| `win64` | PE32+ `.exe` | Windows `kernel32.dll`; Microsoft x64 ABI (RCX/RDX/R8/R9, 32-byte shadow, 16-byte alignment) | NASM `-f win64` + `ld -m i386pep`. On Windows, `_WIN32` + `_WIN64` hosts default here. |
+| `win32` | PE32 `.exe` | Windows `kernel32.dll` (`GetStdHandle`, `WriteFile`, `VirtualAlloc`, `VirtualFree`, `ExitProcess`, ...); stdcall | NASM `-f win32` + built-in C99 PE linker (`ld -m i386pe` or `zig cc` with `--linker=ld\|zig`); `_main`; `_Name@N`. On Windows, `_WIN32` + 32-bit hosts default here. |
+| `win64` | PE32+ `.exe` | Windows `kernel32.dll`; Microsoft x64 ABI (RCX/RDX/R8/R9, 32-byte shadow, 16-byte alignment) | NASM `-f win64` + built-in C99 PE linker (`ld -m i386pep` or `zig cc` with `--linker=ld\|zig`). On Windows, `_WIN32` + `_WIN64` hosts default here. |
 | `mips32` | ELF32 big-endian Linux | Linux MIPS32 syscalls (`syscall`, `$v0`, `$a0`-`$a3`); `nop` delay slots | GNU MIPS as/ld; `mips32`; `reg` names `v0`, `a0`, `t0`, `s0`, `ra`, ...; `le_*`/`be_*` swaps. |
 | `mips64` | ELF64 big-endian Linux | Linux MIPS64 syscalls (`syscall`, `$v0`, `$a0`-`$a3`); `nop` delay slots | GNU MIPS as/ld; `mips64`; target-aware 32/64-bit ops. |
 | `ppc32` | ELF32 big-endian Linux | Linux PowerPC syscalls (`sc`, `r0`, `r3`-`r10`, `lr`); big-endian default | GNU PowerPC as/ld; `ppc32`; `reg` names `r0`, `r1`, `r3`, `r4`, ...; `le_*` byte swaps. |
@@ -220,6 +221,18 @@ $ ./essc --target=ppc64 examples/hello.ess -o build/hello_ppc64
 ```
 
 `--emit-asm` works for every target even when its cross-assembler is absent. Bytecode (`--emit-bytecode`, `--vm`) ignores `--target`. See [`docs/12-PORTING-GUIDE.rst`](docs/12-PORTING-GUIDE.rst) for ABI and toolchain details.
+
+### Windows release variants
+
+Windows artifacts are published in three shapes:
+
+| Variant | Contents | Linking |
+| --- | --- | --- |
+| `windows-amd64`, `windows-386` (standard) | `essc.exe`, `essvm.exe`, `nasm.exe`, `LICENSE.nasm`, `LICENSE`, `README.md` | built-in C99 PE linker; no `ld.exe` or `zig.exe` |
+| `windows-amd64-zig`, `windows-386-zig` | standard contents plus `zig.exe`, `LICENSE.zig`, and a minimal `zig/lib/std/` marker directory (not the full Zig library tree) | built-in linker by default; `--linker=zig` available |
+| `windows-amd64-minimal`, `windows-386-minimal` | `essc.exe`, `essvm.exe`, `LICENSE`, `README.md` | built-in linker; expects `nasm` on `PATH` |
+
+The built-in linker reads NASM's COFF object, resolves `.text`/`.data`/`.rdata`/`.bss`, applies x86 and x86-64 COFF relocations, and writes a PE32 or PE32+ image with a kernel32 import table and IAT. The standard package therefore needs only `nasm` to assemble sources.
 
 ---
 
@@ -422,6 +435,7 @@ The commonly quoted “~14 ms” and “12 KB self-hosted compiler” are theref
 │   │   ├── platform_riscv64.c # NS16550 UART + linker setup
 │   │   ├── platform_win32.c # Windows PE32 kernel32 (stdcall)
 │   │   ├── platform_win64.c # Windows PE64 kernel32 (Microsoft x64)
+│   │   ├── pe_linker.c      # built-in C99 COFF reader + PE32/PE32+ writer
 │   │   ├── platform_mips.c # Linux MIPS32 + MIPS64
 │   │   ├── platform_ppc.c  # Linux PowerPC32 + PowerPC64
 │   │   └── toolchain.c     # assembler/linker discovery and invocation
