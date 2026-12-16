@@ -109,6 +109,22 @@ Using paru :
 $ paru -S essc-git
 ```
 
+#### Windows
+
+Download the installer for your architecture from the release assets:
+
+- `e-lang-windows-amd64-installer.exe` (64-bit)
+- `e-lang-windows-386-installer.exe` (32-bit)
+
+Run the installer. It installs per user into `%LOCALAPPDATA%\Programs\e-lang` with no UAC/admin prompt, adds that directory to your user `PATH`, and registers an uninstaller under **Settings → Apps**. Open a new CMD or PowerShell window so the updated environment is visible, then run:
+
+```console
+> essc --help
+> essvm
+```
+
+The standard installer bundles `nasm.exe`; the portable `-minimal` packages do not.
+
 ### CLI
 
 ```text
@@ -233,6 +249,8 @@ Windows artifacts are published in three shapes:
 | `windows-amd64-minimal`, `windows-386-minimal` | `essc.exe`, `essvm.exe`, `LICENSE`, `README.md` | built-in linker; expects `nasm` on `PATH` |
 
 The built-in linker reads NASM's COFF object, resolves `.text`/`.data`/`.rdata`/`.bss`, applies x86 and x86-64 COFF relocations, and writes a PE32 or PE32+ image with a kernel32 import table and IAT. The standard package therefore needs only `nasm` to assemble sources.
+
+Installer builds (`e-lang-windows-amd64-installer.exe`, `e-lang-windows-386-installer.exe`) are generated from `etc/installer_win.nsi` and install the standard bundle per user with `PATH` integration.
 
 ---
 
@@ -449,6 +467,7 @@ The commonly quoted “~14 ms” and “12 KB self-hosted compiler” are theref
 ├── tools/                   # E//-written developer tools (static safety auditor)
 ├── tests/                   # negative tests and the TCP test client
 ├── docs/                    # the knowledge base
+├── etc/                     # installer and packaging configuration
 ├── releases/                # per-version release notes (reStructuredText)
 ├── Makefile
 ├── LICENSE                  # GNU GPL v3.0
