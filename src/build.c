@@ -32,6 +32,23 @@
 #define BUILD_MAX_ITEMS   64
 #define BUILD_MAX_STEPS   1000000
 
+typedef struct {
+    char *name;
+    char *source;
+} CBuildObject;
+
+typedef struct {
+    char *name;
+    char *source;
+    char *objects[BUILD_MAX_ITEMS];
+    size_t object_count;
+} CBuildExe;
+
+typedef struct {
+    char *name;
+    char *object;
+} CBuildLib;
+
 typedef enum {
     VAL_INT = 0,
     VAL_STR
@@ -67,6 +84,20 @@ typedef struct {
     size_t option_count;
     char *commands[BUILD_MAX_ITEMS];
     size_t command_count;
+
+    /* Polyglot manifest: C toolchain, C objects/executables, static
+     * libraries, and object files offered to later C executables. */
+    char *cc;
+    char *c_flags[BUILD_MAX_ITEMS];
+    size_t c_flag_count;
+    CBuildObject c_objects[BUILD_MAX_ITEMS];
+    size_t c_object_count;
+    CBuildExe c_exes[BUILD_MAX_ITEMS];
+    size_t c_exe_count;
+    char *link_objects[BUILD_MAX_ITEMS];
+    size_t link_object_count;
+    CBuildLib static_libs[BUILD_MAX_ITEMS];
+    size_t static_lib_count;
 } Build;
 
 static void build_error(Build *b, const char *fmt, ...)
@@ -186,6 +217,7 @@ static int exec_block(Build *b, const Stmt *body, size_t count,
                       Value *ret, int *did_return);
 static int call_function(Build *b, const Function *fn, Value *args,
                          size_t arg_count, Value *out);
+static int run_command(const char *command);
 
 static int is_build_builtin(const char *name)
 {
@@ -193,7 +225,14 @@ static int is_build_builtin(const char *name)
            strcmp(name, "build_target") == 0 ||
            strcmp(name, "build_out_dir") == 0 ||
            strcmp(name, "build_opt") == 0 ||
-           strcmp(name, "build_run") == 0;
+           strcmp(name, "build_run") == 0 ||
+           strcmp(name, "build_cc") == 0 ||
+           strcmp(name, "build_c_flags") == 0 ||
+           strcmp(name, "build_c_obj") == 0 ||
+           strcmp(name, "build_c_exe") == 0 ||
+           strcmp(name, "build_link_obj") == 0 ||
+           strcmp(name, "build_static_lib") == 0 ||
+           strcmp(name, "build_cmd") == 0;
 }
 
 static int run_build_builtin(Build *b, const char *name, Value *args,
@@ -255,6 +294,108 @@ static int run_build_builtin(Build *b, const char *name, Value *args,
         }
         b->commands[b->command_count++] = ess_strndup(value_text(&args[0]),
                                                       strlen(value_text(&args[0])));
+        return 1;
+    }
+    if (strcmp(name, "build_cc") == 0) {
+        if (arg_count != 1) {
+            build_error(b, "line %d: build_cc needs one compiler", line);
+            return 0;
+        }
+        b->cc = ess_strndup(value_text(&args[0]), strlen(value_text(&args[0])));
+        return 1;
+    }
+    if (strcmp(name, "build_c_flags") == 0) {
+        if (arg_count != 1) {
+            build_error(b, "line %d: build_c_flags needs one flag string", line);
+            return 0;
+        }
+        if (b->c_flag_count >= BUILD_MAX_ITEMS) {
+            build_error(b, "line %d: too many C flag strings", line);
+            return 0;
+        }
+        b->c_flags[b->c_flag_count++] = ess_strndup(value_text(&args[0]),
+                                                   strlen(value_text(&args[0])));
+        return 1;
+    }
+    if (strcmp(name, "build_c_obj") == 0) {
+        if (arg_count != 2) {
+            build_error(b, "line %d: build_c_obj needs a name and a C source", line);
+            return 0;
+        }
+        if (b->c_object_count >= BUILD_MAX_ITEMS) {
+            build_error(b, "line %d: too many C objects", line);
+            return 0;
+        }
+        b->c_objects[b->c_object_count].name =
+            ess_strndup(value_text(&args[0]), strlen(value_text(&args[0])));
+        b->c_objects[b->c_object_count].source =
+            ess_strndup(value_text(&args[1]), strlen(value_text(&args[1])));
+        ++b->c_object_count;
+        return 1;
+    }
+    if (strcmp(name, "build_c_exe") == 0) {
+        CBuildExe *target;
+        size_t i;
+        if (arg_count != 2) {
+            build_error(b, "line %d: build_c_exe needs a name and a C source", line);
+            return 0;
+        }
+        if (b->c_exe_count >= BUILD_MAX_ITEMS) {
+            build_error(b, "line %d: too many C executables", line);
+            return 0;
+        }
+        target = &b->c_exes[b->c_exe_count++];
+        target->name = ess_strndup(value_text(&args[0]),
+                                   strlen(value_text(&args[0])));
+        target->source = ess_strndup(value_text(&args[1]),
+                                     strlen(value_text(&args[1])));
+        target->object_count = 0;
+        for (i = 0; i < b->link_object_count; ++i) {
+            target->objects[target->object_count++] = b->link_objects[i];
+        }
+        return 1;
+    }
+    if (strcmp(name, "build_link_obj") == 0) {
+        if (arg_count != 1) {
+            build_error(b, "line %d: build_link_obj needs one object path", line);
+            return 0;
+        }
+        if (b->link_object_count >= BUILD_MAX_ITEMS) {
+            build_error(b, "line %d: too many link objects", line);
+            return 0;
+        }
+        b->link_objects[b->link_object_count++] =
+            ess_strndup(value_text(&args[0]), strlen(value_text(&args[0])));
+        return 1;
+    }
+    if (strcmp(name, "build_static_lib") == 0) {
+        if (arg_count != 2) {
+            build_error(b, "line %d: build_static_lib needs a name and an object", line);
+            return 0;
+        }
+        if (b->static_lib_count >= BUILD_MAX_ITEMS) {
+            build_error(b, "line %d: too many static libraries", line);
+            return 0;
+        }
+        b->static_libs[b->static_lib_count].name =
+            ess_strndup(value_text(&args[0]), strlen(value_text(&args[0])));
+        b->static_libs[b->static_lib_count].object =
+            ess_strndup(value_text(&args[1]), strlen(value_text(&args[1])));
+        ++b->static_lib_count;
+        return 1;
+    }
+    if (strcmp(name, "build_cmd") == 0) {
+        if (arg_count != 1) {
+            build_error(b, "line %d: build_cmd needs one command", line);
+            return 0;
+        }
+        printf("  cmd %s\n", value_text(&args[0]));
+        fflush(stdout);
+        if (!run_command(value_text(&args[0]))) {
+            build_error(b, "line %d: build_cmd failed: %s", line,
+                        value_text(&args[0]));
+            return 0;
+        }
         return 1;
     }
     build_error(b, "line %d: unknown build function '%s'", line, name);
@@ -688,6 +829,283 @@ static int run_command(const char *command)
     return status == 0;
 }
 
+/* Growable command buffer. vsnprintf is retried only after reserving the
+ * exact space it reported, so every append is bounded and checked. */
+typedef struct {
+    char *data;
+    size_t len;
+    size_t cap;
+} StrBuf;
+
+static void sb_init(StrBuf *sb)
+{
+    sb->data = NULL;
+    sb->len = 0;
+    sb->cap = 0;
+}
+
+static void sb_free(StrBuf *sb)
+{
+    free(sb->data);
+    sb->data = NULL;
+    sb->len = 0;
+    sb->cap = 0;
+}
+
+static int sb_reserve(StrBuf *sb, size_t extra)
+{
+    size_t need;
+    size_t cap;
+    if (extra > (size_t)-1 - sb->len - 1) {
+        return 0;
+    }
+    need = sb->len + extra + 1;
+    if (need <= sb->cap) {
+        return 1;
+    }
+    cap = sb->cap != 0 ? sb->cap : 128;
+    while (cap < need) {
+        if (cap > (size_t)-1 / 2) {
+            cap = need;
+            break;
+        }
+        cap *= 2;
+    }
+    sb->data = (char *)ess_realloc(sb->data, cap);
+    sb->cap = cap;
+    return 1;
+}
+
+static int sb_append(StrBuf *sb, const char *text)
+{
+    size_t n = strlen(text);
+    if (!sb_reserve(sb, n)) {
+        return 0;
+    }
+    memcpy(sb->data + sb->len, text, n + 1);
+    sb->len += n;
+    return 1;
+}
+
+static int sb_append_quoted(StrBuf *sb, const char *text)
+{
+    char *quoted = quote_arg(text);
+    int ok = sb_append(sb, quoted);
+    free(quoted);
+    return ok;
+}
+
+static const char *build_cc_name(const Build *b)
+{
+    if (b->cc != NULL) {
+        return b->cc;
+    }
+#ifdef _WIN32
+    return "gcc";
+#else
+    return "cc";
+#endif
+}
+
+static const char *object_extension(const Build *b)
+{
+#ifdef _WIN32
+    if (b->target == NULL) {
+        return ".obj";
+    }
+#endif
+    if (b->target != NULL && strncmp(b->target, "win", 3) == 0) {
+        return ".obj";
+    }
+    return ".o";
+}
+
+static int path_mtime(const char *path, long long *out)
+{
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        return 0;
+    }
+    *out = (long long)st.st_mtime;
+    return 1;
+}
+
+static int output_is_newer(const char *output, const char *input)
+{
+    long long out_time;
+    long long in_time;
+    if (!path_mtime(output, &out_time) || !path_mtime(input, &in_time)) {
+        return 0;
+    }
+    return out_time >= in_time;
+}
+
+static int outputs_are_newer(const char *output, const char *input,
+                             char *const *extra, size_t extra_count)
+{
+    size_t i;
+    if (!output_is_newer(output, input)) {
+        return 0;
+    }
+    for (i = 0; i < extra_count; ++i) {
+        if (!output_is_newer(output, extra[i])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static char *object_output_path(const char *out_dir, const char *name,
+                                const char *extension)
+{
+    char *base = path_join(out_dir, name);
+    size_t base_len = strlen(base);
+    size_t ext_len = strlen(extension);
+    char *output = (char *)ess_malloc(base_len + ext_len + 1);
+    memcpy(output, base, base_len);
+    memcpy(output + base_len, extension, ext_len + 1);
+    free(base);
+    return output;
+}
+
+static int append_flag_strings(const Build *b, StrBuf *command)
+{
+    size_t i;
+    for (i = 0; i < b->c_flag_count; ++i) {
+        if (!sb_append(command, " ") || !sb_append(command, b->c_flags[i])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int run_c_object(Build *b, const char *out_dir, CBuildObject *obj)
+{
+    const char *extension = object_extension(b);
+    char *output = object_output_path(out_dir, obj->name, extension);
+    StrBuf command;
+    int ok;
+
+    if (output_is_newer(output, obj->source)) {
+        printf("up-to-date %s\n", obj->name);
+        free(output);
+        return 1;
+    }
+
+    sb_init(&command);
+    ok = sb_append(&command, build_cc_name(b)) &&
+         append_flag_strings(b, &command) &&
+         sb_append(&command, " -c ") &&
+         sb_append_quoted(&command, obj->source) &&
+         sb_append(&command, " -o ") &&
+         sb_append_quoted(&command, output);
+    if (!ok) {
+        fprintf(stderr, "essc build: cannot prepare the C compile command\n");
+        sb_free(&command);
+        free(output);
+        return 0;
+    }
+    printf("  cc %s\n", obj->name);
+    fflush(stdout);
+    if (!run_command(command.data)) {
+        fprintf(stderr, "essc build: C compilation failed for '%s'\n", obj->source);
+        sb_free(&command);
+        free(output);
+        return 0;
+    }
+    sb_free(&command);
+    free(output);
+    return 1;
+}
+
+static int run_static_lib(const char *out_dir, CBuildLib *lib)
+{
+    size_t name_len = strlen(lib->name);
+    char *file_name = (char *)ess_malloc(name_len + 7);
+    char *archive;
+    StrBuf command;
+    int ok;
+
+    memcpy(file_name, "lib", 3);
+    memcpy(file_name + 3, lib->name, name_len);
+    memcpy(file_name + 3 + name_len, ".a", 3);
+    archive = path_join(out_dir, file_name);
+    free(file_name);
+
+    if (output_is_newer(archive, lib->object)) {
+        printf("up-to-date %s\n", lib->name);
+        free(archive);
+        return 1;
+    }
+
+    sb_init(&command);
+    ok = sb_append(&command, "ar rcs ") &&
+         sb_append_quoted(&command, archive) &&
+         sb_append(&command, " ") &&
+         sb_append_quoted(&command, lib->object);
+    if (!ok) {
+        fprintf(stderr, "essc build: cannot prepare the archive command\n");
+        sb_free(&command);
+        free(archive);
+        return 0;
+    }
+    printf("  ar %s\n", lib->name);
+    fflush(stdout);
+    if (!run_command(command.data)) {
+        fprintf(stderr, "essc build: ar failed for '%s'\n", archive);
+        sb_free(&command);
+        free(archive);
+        return 0;
+    }
+    sb_free(&command);
+    free(archive);
+    return 1;
+}
+
+static int run_c_exe(Build *b, const char *out_dir, CBuildExe *target)
+{
+    char *output = path_join(out_dir, target->name);
+    StrBuf command;
+    int ok;
+    size_t i;
+
+    if (outputs_are_newer(output, target->source, target->objects,
+                          target->object_count)) {
+        printf("up-to-date %s\n", target->name);
+        free(output);
+        return 1;
+    }
+
+    sb_init(&command);
+    ok = sb_append(&command, build_cc_name(b)) &&
+         append_flag_strings(b, &command) &&
+         sb_append(&command, " ") &&
+         sb_append_quoted(&command, target->source);
+    for (i = 0; ok && i < target->object_count; ++i) {
+        ok = sb_append(&command, " ") &&
+             sb_append_quoted(&command, target->objects[i]);
+    }
+    ok = ok && sb_append(&command, " -o ") &&
+         sb_append_quoted(&command, output);
+    if (!ok) {
+        fprintf(stderr, "essc build: cannot prepare the C link command\n");
+        sb_free(&command);
+        free(output);
+        return 0;
+    }
+    printf("  build %s\n", target->name);
+    fflush(stdout);
+    if (!run_command(command.data)) {
+        fprintf(stderr, "essc build: C link failed for '%s'\n", target->name);
+        sb_free(&command);
+        free(output);
+        return 0;
+    }
+    sb_free(&command);
+    free(output);
+    return 1;
+}
+
 static int run_manifest(Build *b, const char *essc_path)
 {
     const char *out_dir = b->out_dir != NULL ? b->out_dir : "build";
@@ -697,18 +1115,39 @@ static int run_manifest(Build *b, const char *essc_path)
         fprintf(stderr, "essc build: cannot create output directory '%s'\n", out_dir);
         return 0;
     }
+    for (i = 0; i < b->c_object_count; ++i) {
+        if (!run_c_object(b, out_dir, &b->c_objects[i])) {
+            return 0;
+        }
+    }
+    for (i = 0; i < b->static_lib_count; ++i) {
+        if (!run_static_lib(out_dir, &b->static_libs[i])) {
+            return 0;
+        }
+    }
     for (i = 0; i < b->exe_count; ++i) {
         char *output = path_join(out_dir, b->exe_names[i]);
-        char *quoted_essc = quote_arg(essc_path);
-        char *quoted_src = quote_arg(b->exe_sources[i]);
-        char *quoted_out = quote_arg(output);
-        size_t cap = 128 + 4 * (strlen(quoted_essc) + strlen(quoted_src) +
-                               strlen(quoted_out) +
-                               (b->target != NULL ? strlen(b->target) : 0));
+        char *quoted_essc;
+        char *quoted_src;
+        char *quoted_out;
+        size_t cap;
         size_t o;
         char *command;
         size_t used = 0;
         int n;
+
+        if (output_is_newer(output, b->exe_sources[i])) {
+            printf("up-to-date %s\n", b->exe_names[i]);
+            free(output);
+            continue;
+        }
+
+        quoted_essc = quote_arg(essc_path);
+        quoted_src = quote_arg(b->exe_sources[i]);
+        quoted_out = quote_arg(output);
+        cap = 128 + 4 * (strlen(quoted_essc) + strlen(quoted_src) +
+                         strlen(quoted_out) +
+                         (b->target != NULL ? strlen(b->target) : 0));
 
         for (o = 0; o < b->option_count; ++o) {
             cap += 4 * (strlen(b->options[o]) + 4);
@@ -792,6 +1231,11 @@ static int run_manifest(Build *b, const char *essc_path)
         free(quoted_out);
         free(command);
         free(output);
+    }
+    for (i = 0; i < b->c_exe_count; ++i) {
+        if (!run_c_exe(b, out_dir, &b->c_exes[i])) {
+            return 0;
+        }
     }
     for (i = 0; i < b->command_count; ++i) {
         printf("  run %s\n", b->commands[i]);

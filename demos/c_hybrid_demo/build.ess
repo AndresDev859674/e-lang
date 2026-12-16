@@ -1,0 +1,18 @@
+// Polyglot build: C object -> static library, a standalone C executable,
+// and an E// executable, then run both programs.
+
+fn main() -> u64 {
+    build_out_dir("build");
+    build_c_flags("-std=c99 -O2 -Wall -Wextra");
+    build_cmd("echo c_hybrid_demo: preparing");
+
+    build_c_obj("helper", "helper.c");
+    build_static_lib("helper", "build/helper.o");
+    build_link_obj("build/helper.o");
+    build_c_exe("c_app", "c_app.c");
+    build_exe("main_ess", "main.ess");
+
+    build_run("./build/c_app");
+    build_run("./build/main_ess");
+    ret 0;
+}
