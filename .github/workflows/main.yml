@@ -72,11 +72,26 @@ jobs:
             target: x86-windows-gnu
             arch: i386
             variant: minimal
+          - name: windows-amd64-installer
+            target: x86_64-windows-gnu
+            arch: amd64
+            variant: standard
+            installer: true
+            ext: .exe
+          - name: windows-386-installer
+            target: x86-windows-gnu
+            arch: i386
+            variant: standard
+            installer: true
+            ext: .exe
     steps:
       - uses: actions/checkout@v6
       - uses: goto-bus-stop/setup-zig@v2
         with:
           version: 0.14.0
+      - name: Install NSIS
+        if: matrix.installer
+        run: sudo apt-get update && sudo apt-get install -y nsis
       - name: Build
         run: make CC="zig cc -target ${{ matrix.target }}" TARGET=essc.exe VM_TARGET=essvm.exe
       - name: Prepare NASM
@@ -99,7 +114,18 @@ jobs:
           cp "$(find zig-dist -iname 'LICENSE*' | head -1)" LICENSE.zig
           mkdir -p zig/lib/std
           printf 'Marker directory: the full Zig standard library is not bundled.\n' > zig/lib/std/README.txt
+      - name: Build Installer
+        if: matrix.installer
+        run: |
+          set -e
+          mkdir -p release_assets
+          makensis \
+            -DARCH=${{ matrix.arch }} \
+            -DOUT_FILE="$PWD/release_assets/e-lang-${{ matrix.name }}.exe" \
+            -DSRC_DIR="$PWD" \
+            etc/installer_win.nsi
       - name: Package Artifact
+        if: matrix.installer != true
         run: |
           set -e
           mkdir -p release_assets
