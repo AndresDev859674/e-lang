@@ -158,10 +158,22 @@ test-comments: $(TARGET)
 # manifest it declares.
 test-build-sys: $(TARGET)
 	@test -n "$(DEMO_BUILD)" || { echo "project_demo sources missing"; exit 1; }
+	@rm -rf $(dir $(DEMO_BUILD))build
 	@out="$$(./$(TARGET) build -f $(DEMO_BUILD))" && \
 	  test "$$out" = "$$(printf '  build project_demo\n  run ./build/project_demo\n6 120')" && \
 	  test -x $(DEMO_OUTPUT) && \
 	  echo "Build system test passed: build.ess registered and built project_demo"
+	@rm -rf demos/c_hybrid_demo/build
+	@out="$$(./$(TARGET) build -f demos/c_hybrid_demo/build.ess)" && \
+	  echo "$$out" | grep -q "c_hybrid_demo: preparing" && \
+	  echo "$$out" | grep -q "c_app: 7" && \
+	  echo "$$out" | grep -q "hello from E//" && \
+	  echo "Build system test passed: C object, static library, C exe, E// exe"
+	@out="$$(./$(TARGET) build -f demos/c_hybrid_demo/build.ess)" && \
+	  echo "$$out" | grep -q "up-to-date helper" && \
+	  echo "$$out" | grep -q "up-to-date main_ess" && \
+	  echo "$$out" | grep -q "up-to-date c_app" && \
+	  echo "Incremental build test passed: up-to-date targets skipped"
 
 # Static safety auditor written in E//.
 test-tools: $(TARGET)

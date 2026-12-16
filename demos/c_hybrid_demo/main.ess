@@ -1,0 +1,4 @@
+fn main() -> u64 {
+    sys_write(1, "hello from E//\n", 15);
+    ret 0;
+}

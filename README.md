@@ -161,11 +161,39 @@ For multi-file projects, `essc build` looks for `build.ess` in the current direc
 
 | Builtin | Meaning |
 | --- | --- |
-| `build_exe(name, src_path)` | Registers an executable target. |
+| `build_exe(name, src_path)` | Registers an E// executable target. |
 | `build_target(target_triple)` | Sets `--target`, for example `"x86_64-linux"` or `"arm32"`. |
 | `build_out_dir(dir)` | Sets the output directory (default `"build"`). |
 | `build_opt(flag)` | Passes an extra compiler flag, for example `"--emit-asm"`. |
 | `build_run(cmd)` | Runs a post-build command or test binary. |
+| `build_cc(compiler)` | Sets the C compiler (default `"cc"`, or `"gcc"` on MinGW/Windows). |
+| `build_c_flags(flags)` | Appends flags for C compilation, for example `"-std=c99 -O2 -Wall -Iinclude"`. |
+| `build_c_obj(obj_name, c_src_path)` | Compiles a C source into `<out_dir>/<obj_name>.o` (`.obj` on Windows targets). |
+| `build_c_exe(exe_name, c_src_path)` | Compiles and links a C executable, including objects registered with `build_link_obj`. |
+| `build_link_obj(obj_path)` | Offers an object file to subsequent `build_c_exe` targets. |
+| `build_static_lib(lib_name, obj_path)` | Archives an object into `<out_dir>/lib<lib_name>.a` with `ar rcs`. |
+| `build_cmd(command)` | Runs an arbitrary pre-build/tool command in the project directory; aborts on failure. |
+
+Every target is timestamp-checked before it runs: if the output already exists and is newer than its source (and registered objects), the step is skipped and `up-to-date <name>` is printed. `build_run` commands still execute. `build_cmd` runs immediately while the script is being interpreted, before the manifest executes.
+
+A polyglot script can mix E// and C:
+
+```ess
+fn main() -> u64 {
+    build_out_dir("build");
+    build_c_flags("-std=c99 -O2 -Wall -Wextra");
+    build_c_obj("helper", "helper.c");
+    build_static_lib("helper", "build/helper.o");
+    build_link_obj("build/helper.o");
+    build_c_exe("c_app", "c_app.c");
+    build_exe("main_ess", "main.ess");
+    build_run("./build/c_app");
+    build_run("./build/main_ess");
+    ret 0;
+}
+```
+
+The complete example lives in [`demos/c_hybrid_demo/`](demos/c_hybrid_demo).
 
 ```ess
 // build.ess
