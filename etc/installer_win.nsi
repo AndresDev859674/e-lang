@@ -42,7 +42,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${VERSION4}"
 VIAddVersionKey "FileDescription" "E// compiler and VM installer"
 VIAddVersionKey "LegalCopyright" "BSD-2-Clause"
-VIAddVersionKey "CompanyName" "AndresDev859674"
+VIAddVersionKey "CompanyName" "E// (e-lang) authors"
 
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_NOAUTOCLOSE
