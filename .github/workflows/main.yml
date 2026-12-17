@@ -49,57 +49,60 @@ jobs:
       matrix:
         include:
           - name: windows-amd64
-            target: x86_64-windows-gnu
+            cc: x86_64-w64-mingw32-gcc
             arch: amd64
             variant: standard
           - name: windows-386
-            target: x86-windows-gnu
+            cc: i686-w64-mingw32-gcc
             arch: i386
             variant: standard
           - name: windows-amd64-zig
-            target: x86_64-windows-gnu
+            cc: x86_64-w64-mingw32-gcc
             arch: amd64
             variant: zig
           - name: windows-386-zig
-            target: x86-windows-gnu
+            cc: i686-w64-mingw32-gcc
             arch: i386
             variant: zig
           - name: windows-amd64-minimal
-            target: x86_64-windows-gnu
+            cc: x86_64-w64-mingw32-gcc
             arch: amd64
             variant: minimal
           - name: windows-386-minimal
-            target: x86-windows-gnu
+            cc: i686-w64-mingw32-gcc
             arch: i386
             variant: minimal
           - name: windows-amd64-installer
-            target: x86_64-windows-gnu
+            cc: x86_64-w64-mingw32-gcc
             arch: amd64
             variant: standard
             installer: true
             ext: .exe
           - name: windows-386-installer
-            target: x86-windows-gnu
+            cc: i686-w64-mingw32-gcc
             arch: i386
             variant: standard
             installer: true
             ext: .exe
     steps:
       - uses: actions/checkout@v6
-      - uses: goto-bus-stop/setup-zig@v2
-        with:
-          version: 0.14.0
-      - name: Install NSIS
-        if: matrix.installer
-        run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Install Windows cross-toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 gcc-mingw-w64-i686
+          if [ "${{ matrix.installer }}" = "true" ]; then
+            sudo apt-get install -y nsis
+          fi
       - name: Build
-        run: make CC="zig cc -target ${{ matrix.target }}" TARGET=essc.exe VM_TARGET=essvm.exe
+        run: make CC="${{ matrix.cc }}" TARGET=essc.exe VM_TARGET=essvm.exe
       - name: Prepare NASM
         if: matrix.variant != 'minimal'
         run: |
           set -e
           if [ "${{ matrix.arch }}" = "amd64" ]; then nasm_dir=win64; else nasm_dir=win32; fi
-          curl -fsSL -o nasm.zip "https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/${nasm_dir}/nasm-2.16.03-${nasm_dir}.zip"
+          NASM_HOST="https://nasm.us"
+          NASM_PATH="/pub/nasm/releasebuilds/2.16.03/${nasm_dir}/nasm-2.16.03-${nasm_dir}.zip"
+          curl -fsSL -o nasm.zip "${NASM_HOST}${NASM_PATH}"
           unzip -q nasm.zip -d nasm-dist
           cp "$(find nasm-dist -name nasm.exe | head -1)" nasm.exe
           cp "$(find nasm-dist -iname 'LICENSE*' | head -1)" LICENSE.nasm
@@ -108,7 +111,9 @@ jobs:
         run: |
           set -e
           if [ "${{ matrix.arch }}" = "amd64" ]; then zig_arch=x86_64; else zig_arch=x86; fi
-          curl -fsSL -o zig.zip "https://ziglang.org/download/0.14.0/zig-windows-${zig_arch}-0.14.0.zip"
+          ZIG_HOST="https://ziglang.org"
+          ZIG_PATH="/download/0.14.0/zig-windows-${zig_arch}-0.14.0.zip"
+          curl -fsSL -o zig.zip "${ZIG_HOST}${ZIG_PATH}"
           unzip -q zig.zip -d zig-dist
           cp "$(find zig-dist -name zig.exe | head -1)" zig.exe
           cp "$(find zig-dist -iname 'LICENSE*' | head -1)" LICENSE.zig
