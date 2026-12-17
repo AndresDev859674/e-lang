@@ -99,13 +99,16 @@ jobs:
         if: matrix.variant != 'minimal'
         run: |
           set -e
-          if [ "${{ matrix.arch }}" = "amd64" ]; then nasm_dir=win64; else nasm_dir=win32; fi
+          if [ "${{ matrix.arch }}" = "amd64" ]; then host_triple=x86_64-w64-mingw32; else host_triple=i686-w64-mingw32; fi
           NASM_HOST="https://nasm.us"
-          NASM_PATH="/pub/nasm/releasebuilds/2.16.03/${nasm_dir}/nasm-2.16.03-${nasm_dir}.zip"
-          curl -fsSL -o nasm.zip "${NASM_HOST}${NASM_PATH}"
-          unzip -q nasm.zip -d nasm-dist
-          cp "$(find nasm-dist -name nasm.exe | head -1)" nasm.exe
-          cp "$(find nasm-dist -iname 'LICENSE*' | head -1)" LICENSE.nasm
+          NASM_SRC="/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.xz"
+          curl -fsSL -o nasm.tar.xz "${NASM_HOST}${NASM_SRC}"
+          tar -xf nasm.tar.xz
+          cd nasm-2.16.03
+          ./configure --host="${host_triple}"
+          make -j"$(nproc)" nasm.exe
+          cp nasm.exe ../nasm.exe
+          cp LICENSE ../LICENSE.nasm
       - name: Prepare Zig runtime
         if: matrix.variant == 'zig'
         run: |
