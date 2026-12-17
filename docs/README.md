@@ -63,4 +63,4 @@ $ make test-advanced
 
 ## License
 
-The documentation and the implementation are distributed under the GNU General Public License, version 3.0. See [`../LICENSE`](../LICENSE).
+The documentation and the implementation are distributed under the BSD 2-Clause License. See [`../LICENSE`](../LICENSE).

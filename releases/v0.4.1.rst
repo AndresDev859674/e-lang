@@ -1,0 +1,19 @@
+========
+v0.4.1
+========
+
+Added
+-----
+
+- Polyglot ``build.ess`` orchestration in ``src/build.c``: ``build_cc`` selects the C compiler, ``build_c_flags`` appends C flags, ``build_c_obj`` compiles a C source to an object, ``build_c_exe`` links a C executable with registered objects, ``build_link_obj`` offers objects to later C executables, ``build_static_lib`` archives an object with ``ar rcs``, and ``build_cmd`` runs an arbitrary tool command in the project directory.
+- Incremental builds: every E// executable, C object, static archive, and C executable is checked with ``stat`` before it runs. If the output is newer than its source and registered objects, the step is skipped and ``up-to-date <name>`` is printed.
+- ``demos/c_hybrid_demo/``: a build script that compiles ``helper.c`` into an object and a static library, links a standalone ``c_app.c``, builds an E// executable from ``main.ess``, and runs both programs with ``build_run``.
+- NSIS Windows installer pipeline: ``etc/installer_win.nsi`` is parameterized with ``-DARCH`` and ``-DOUT_FILE`` and produces ``e-lang-windows-amd64-installer.exe`` and ``e-lang-windows-386-installer.exe``. It installs per user into ``$LOCALAPPDATA\Programs\e-lang`` with no UAC prompt, appends that directory to ``HKCU\Environment\Path`` without duplicates, broadcasts ``WM_SETTINGCHANGE``, and registers an uninstaller under ``HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\E-lang``.
+- Windows Vista / XP baseline compatibility: Windows CI now builds with MinGW ``x86_64-w64-mingw32-gcc`` / ``i686-w64-mingw32-gcc`` against ``msvcrt.dll`` instead of the Zig UCRT toolchain, and builds ``nasm.exe`` from source with the same MinGW toolchain. This eliminates the ``api-ms-win-crt-*`` runtime dependencies.
+
+Changed
+-------
+
+- Relicensed E// from GPL-3.0 to the **BSD 2-Clause License** (``BSD-2-Clause``), Copyright (c) 2026 E// (e-lang) authors. ``LICENSE``, ``README.md``, ``CONTRIBUTING.md``, ``docs/README.md``, and the installer metadata now carry the BSD 2-Clause text and SPDX identifier.
+- ``src/build.c`` command assembly now uses a checked, growable ``StrBuf`` instead of fixed-size buffers. Every ``snprintf`` return value is validated against the remaining capacity before the write offset advances, so truncated or negative results abort the build cleanly.
+- The Windows workflow packages installer variants alongside the standard, ``-zig``, and ``-minimal`` ZIPs, and uploads the ``.exe`` installers as release artifacts.

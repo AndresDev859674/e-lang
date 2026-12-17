@@ -2,7 +2,7 @@
 
 Thank you for helping improve **E//**! This project is built around extreme efficiency, zero hidden bloat, explicit hardware control, and universal portability across architectures and operating systems.
 
-By contributing, you agree to abide by the [Code of Conduct](CODE_OF_CONDUCT.md) and license your contributions under the **GNU General Public License v3.0 (GPL-3.0)** (see [LICENSE](LICENSE)).
+By contributing, you agree to abide by the [Code of Conduct](CODE_OF_CONDUCT.md) and license your contributions under the **BSD 2-Clause License** (see [LICENSE](LICENSE)).
 
 ## Core Design Principles
 

@@ -8,8 +8,8 @@
 
 <p align="center">
   <a href="https://github.com/AndresDev859674/e-lang/actions/workflows/main.yml"><img alt="Build Status" src="https://shields.io/github/actions/workflow/status/AndresDev859674/e-lang/main.yml?branch=master&style=flat&labelColor=111111&logo=github&logoColor=grey"></a>
-  <img src="https://shields.io/badge/release-0.4.0-46B884?style=flat&labelColor=111111"></a>
-  <a href="LICENSE"><img alt="License: GPL v3" src="https://shields.io/badge/license-GPL%20v3-46B884?style=flat&labelColor=111111"></a>
+  <img src="https://shields.io/badge/release-0.4.1-46B884?style=flat&labelColor=111111"></a>
+  <a href="LICENSE"><img alt="License: BSD 2-Clause" src="https://shields.io/badge/license-BSD%202--Clause-46B884?style=flat&labelColor=111111"></a>
 </p>
 
 </div>
@@ -498,7 +498,7 @@ The commonly quoted “~14 ms” and “12 KB self-hosted compiler” are theref
 ├── etc/                     # installer and packaging configuration
 ├── releases/                # per-version release notes (reStructuredText)
 ├── Makefile
-├── LICENSE                  # GNU GPL v3.0
+├── LICENSE                  # BSD 2-Clause License
 ├── SECURITY.md              # threat model and private vulnerability reporting
 ├── CONTRIBUTING.md          # development, testing, and patch guidelines
 ├── CODE_OF_CONDUCT.md       # community conduct and reporting
@@ -533,7 +533,8 @@ Start with the philosophy, then follow the language and internals chapters in or
 
 Release notes live in [`releases/`](releases/), one reStructuredText file per version:
 
-- [`releases/v0.4.0.rst`](releases/v0.4.0.rst) — current
+- [`releases/v0.4.1.rst`](releases/v0.4.1.rst) — current
+- [`releases/v0.4.0.rst`](releases/v0.4.0.rst)
 - [`releases/v0.3.0.rst`](releases/v0.3.0.rst)
 - [`releases/v0.2.0.rst`](releases/v0.2.0.rst)
 - [`releases/v0.1.0.rst`](releases/v0.1.0.rst)
@@ -564,12 +565,12 @@ E// compiles and runs native code and is not a sandbox. See [`SECURITY.md`](SECU
 
 ## License
 
-E// is free software: you can redistribute it and/or modify it under the terms of the **GNU General Public License, version 3.0**, as published by the Free Software Foundation.
+E// is distributed under the **BSD 2-Clause License**. You may use, modify, embed, and redistribute it, including in proprietary projects, provided the copyright notice and license text are retained.
 
-This program is distributed in the hope that it will be useful, but **WITHOUT ANY WARRANTY**; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [`LICENSE`](LICENSE) for the full text.
+Copyright (c) 2026, E// (e-lang) authors. See [`LICENSE`](LICENSE) for the full text.
 
 ```
-SPDX-License-Identifier: GPL-3.0-only
+SPDX-License-Identifier: BSD-2-Clause
 ```
 
 ### READ THIS!!!

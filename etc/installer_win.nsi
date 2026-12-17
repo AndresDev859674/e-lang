@@ -41,7 +41,7 @@ VIAddVersionKey "ProductName" "E//"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${VERSION4}"
 VIAddVersionKey "FileDescription" "E// compiler and VM installer"
-VIAddVersionKey "LegalCopyright" "GPL-3.0-only"
+VIAddVersionKey "LegalCopyright" "BSD-2-Clause"
 VIAddVersionKey "CompanyName" "AndresDev859674"
 
 !define MUI_ABORTWARNING
