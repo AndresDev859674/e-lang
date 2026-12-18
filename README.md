@@ -143,7 +143,7 @@ Without flakes, `nix-build default.nix` builds the same package. The installed `
 ### CLI
 
 ```text
-usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--org=addr] [--boot] [--linker=builtin|zig|ld] [--emit-asm | --emit-bytecode | --vm]
+usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--org=addr] [--boot] [--linker=builtin|zig|ld] [-l<lib>] [-L<path>] [--emit-asm | --emit-bytecode | --vm]
        essc build [-f build.ess]
 ```
 
@@ -156,6 +156,8 @@ usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--o
 | `--org=<addr>` | x86-16 load address; default `0x100` (`.COM`) or `0x7C00` with `--boot`. |
 | `--boot` | x86-16: pad to 512 bytes and append the `55 AA` boot signature. |
 | `--linker=builtin\|zig\|ld` | Windows PE linker. `builtin` (default) is the in-process C99 COFF/PE linker; `ld` and `zig` are optional external linkers. Also settable with `ESS_LINKER`. |
+| `-l<lib>` | Links a shared/import library. On ELF targets this adds the dynamic loader and `-l<lib>` for `ld`. |
+| `-L<path>` | Adds a library search directory for the link step. |
 | `--emit-asm` | Keep the generated `<output>.asm` next to the executable. |
 | `--emit-bytecode` | Write an `.essb` bytecode file instead of a native binary. |
 | `--vm` | Compile to bytecode and execute it immediately. |
@@ -187,6 +189,7 @@ For multi-file projects, `essc build` looks for `build.ess` in the current direc
 | `build_c_exe(exe_name, c_src_path)` | Compiles and links a C executable, including objects registered with `build_link_obj`. |
 | `build_link_obj(obj_path)` | Offers an object file to subsequent `build_c_exe` targets. |
 | `build_static_lib(lib_name, obj_path)` | Archives an object into `<out_dir>/lib<lib_name>.a` with `ar rcs`. |
+| `build_link_lib(name)` | Adds `-l<name>` to subsequent E// and C executable link steps. |
 | `build_cmd(command)` | Runs an arbitrary pre-build/tool command in the project directory; aborts on failure. |
 
 Every target is timestamp-checked before it runs: if the output already exists and is newer than its source (and registered objects), the step is skipped and `up-to-date <name>` is printed. `build_run` commands still execute. `build_cmd` runs immediately while the script is being interpreted, before the manifest executes.
@@ -229,6 +232,30 @@ $ ./essc build
 ```
 
 The script runs with the directory containing `build.ess` as its working directory, so source paths, the output directory, and `build_run` commands are all project-relative. See [`demos/project_demo/`](demos/project_demo) for a complete multi-file project (`build.ess`, `main.ess`, `math_utils.ess`).
+
+### Calling C libraries with `extern fn`
+
+A bodyless `extern fn` declares a C-ABI symbol; calls use the target's native calling convention and the assembler emits an external reference:
+
+```ess
+extern fn SDL_Init(flags: u32) -> u32;
+extern fn SDL_Delay(ms: u32) -> u64;
+
+fn main() -> u64 {
+    SDL_Init(0x20);
+    SDL_Delay(16);
+    ret 0;
+}
+```
+
+Link the library with `-l<lib>` (and `-L<path>` for a search directory):
+
+```console
+$ ./essc main.ess -lSDL2 -o build/app
+$ ./essc main.ess -Lbuild -lhelper_fn -o build/app
+```
+
+On ELF targets the link step adds the platform dynamic loader and the requested libraries, so the executable resolves shared objects without linking `libc` into the E// program itself. On Windows, `-l`/`-L` are passed to the optional `ld` or `zig` linker (`--linker=ld|zig`); the built-in PE linker handles the kernel32 imports. The full SDL2 window demo is in [`demos/sdl_demo/`](demos/sdl_demo).
 
 ### Static auditing with `tools/ess_audit.ess`
 
@@ -317,6 +344,7 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | **Targets** | Native backends selected by `--target`: x86-64 Linux/freestanding, x86-32, x86-16, ARM32, RISC-V64, Windows `win32`/`win64`, MIPS32/64, PowerPC32/64; `make test-cross`. |
 | **Endianness** | Explicit `be_*`/`le_*` types, `@endian(big|little)` bitstructs, `--endian=big`, little-endian targets, and big-endian MIPS/PowerPC targets with automatic `le_*`/`be_*` conversion. |
 | **Functions** | `fn name(a: u64, b: u64) -> u64 { ... }` declarations, typed parameters, nested calls, recursion, and `-`/`!`/`~` unary operators. |
+| **Extern C ABI** | `extern fn SDL_Init(flags: u32) -> u32;` bodyless declarations, `extern` assembly symbols, and `-l<lib>`/`-L<path>` dynamic linking against native shared libraries. |
 | **Control flow** | `if`/`else`, `while`, comparisons, arithmetic (`+ - * / %`), shifts and bitwise operators (`<< >> & | ^`). |
 | **Syscalls** | `sys_write`, `sys_open`, `sys_read`, `sys_close`, `sys_run`, `argc`, `argv`, `rdtsc`, and TCP: `sys_socket`, `sys_bind`, `sys_listen`, `sys_accept`, `sys_setsockopt`. |
 | **E//VM** | Portable stack-machine bytecode (`.essb`) executed by `essvm`; arenas, indexed memory, strings, `sys_write`, `+`/`-`, and bit packing. |
@@ -350,6 +378,7 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | `examples/use_test.ess` | `use "..."` source inclusion + shared `bitstruct` | `use ok` |
 | `examples/use_lib.ess` | included `.ess` library | attached by `use_test.ess` |
 | `examples/fn_calls_test.ess` | parameters, nested calls, recursion, unary `- ! ~` | `30 55 3628800 7 18446744073709551615 1 0` |
+| `examples/extern_fn_test.ess` | `extern fn` + `-lhelper_fn` shared library | `extern ok` |
 | `examples/structs_arrays_test.ess` | structs, `sizeof`, `ptr<Struct>`, fixed arrays, scaled indexing | `30 42 49 99 7 16 8 32 173` then `E//` |
 | `demos/project_demo/` | `build.ess` + `main.ess` + `math_utils.ess` | `6 120` via `essc build` |
 

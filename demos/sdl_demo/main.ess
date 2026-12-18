@@ -1,0 +1,99 @@
+// SDL2 window with an animated bouncing rectangle, written in pure E//.
+// SDL2 provides the window, renderer, timing and event loop; this program
+// owns only its structs, its state and the animation.
+
+extern fn SDL_Init(flags: u32) -> u32;
+extern fn SDL_CreateWindow(title: ptr<u8>, x: u32, y: u32, w: u32, h: u32,
+                          flags: u32) -> u64;
+extern fn SDL_CreateRenderer(window: u64, index: u32, flags: u32) -> u64;
+extern fn SDL_PollEvent(event: ptr<SDL_Event>) -> u32;
+extern fn SDL_SetRenderDrawColor(renderer: u64, r: u32, g: u32, blue: u32,
+                                a: u32) -> u32;
+extern fn SDL_RenderClear(renderer: u64) -> u32;
+extern fn SDL_RenderFillRect(renderer: u64, rect: ptr<SDL_Rect>) -> u32;
+extern fn SDL_RenderPresent(renderer: u64) -> u64;
+extern fn SDL_Delay(ms: u32) -> u64;
+extern fn SDL_DestroyRenderer(renderer: u64) -> u64;
+extern fn SDL_DestroyWindow(window: u64) -> u64;
+extern fn SDL_Quit() -> u64;
+
+// SDL_Rect is four ints (16 bytes on the platforms SDL2 supports here).
+struct SDL_Rect {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+}
+
+// SDL_Event is 56 bytes on 64-bit SDL2; only `type` (offset 0) is inspected.
+struct SDL_Event {
+    type: u32,
+    pad: u32,
+    data: u64[6],
+}
+
+fn fail(message: ptr<u8>, length: u64) -> u64 {
+    sys_write(2, message, length);
+    ret 1;
+}
+
+fn main() -> u64 {
+    if (SDL_Init(0x20) != 0) {          // SDL_INIT_VIDEO
+        ret fail("SDL_Init failed\n", 16);
+    }
+
+    let window: u64 = SDL_CreateWindow("E// SDL2", 0x2FFF0000, 0x2FFF0000,
+                                      640, 480, 0);
+    if (window == 0) {
+        SDL_Quit();
+        ret fail("SDL_CreateWindow failed\n", 25);
+    }
+
+    let renderer: u64 = SDL_CreateRenderer(window, 0, 0);
+    if (renderer == 0) {
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        ret fail("SDL_CreateRenderer failed\n", 27);
+    }
+
+    let x: u64 = 100;
+    let y: u64 = 100;
+    let dx: u64 = 3;
+    let dy: u64 = 2;
+    let running: u64 = 1;
+
+    while (running != 0) {
+        let event: SDL_Event;
+        while (SDL_PollEvent(event) != 0) {
+            if (event.type == 0x100) {   // SDL_QUIT
+                running = 0;
+            }
+        }
+
+        x = x + dx;
+        y = y + dy;
+        if (x > 520) { dx = -4; }
+        if (x < 4) { dx = 4; }
+        if (y > 380) { dy = -3; }
+        if (y < 4) { dy = 3; }
+
+        SDL_SetRenderDrawColor(renderer, 18, 18, 28, 255);
+        SDL_RenderClear(renderer);
+
+        SDL_SetRenderDrawColor(renderer, 255, 120, 60, 255);
+        let rect: SDL_Rect;
+        rect.x = x;
+        rect.y = y;
+        rect.w = 96;
+        rect.h = 64;
+        SDL_RenderFillRect(renderer, rect);
+
+        SDL_RenderPresent(renderer);
+        SDL_Delay(16);
+    }
+
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    ret 0;
+}

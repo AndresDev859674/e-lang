@@ -1433,7 +1433,7 @@ stmt_error:
     return 0;
 }
 
-static int parse_function(Parser *p, int mode)
+static int parse_function(Parser *p, int mode, int is_extern)
 {
     Function function;
     const Token *name;
@@ -1441,6 +1441,7 @@ static int parse_function(Parser *p, int mode)
 
     memset(&function, 0, sizeof(function));
     function.mode = mode;
+    function.is_extern = is_extern;
     ++p->pos; /* 'fn' */
     if (!expect(p, TOK_IDENT, "function name", &name)) {
         return 0;
@@ -1497,6 +1498,13 @@ static int parse_function(Parser *p, int mode)
     }
     if (function.return_type == TYPE_INVALID) {
         goto function_error;
+    }
+    if (is_extern) {
+        if (!expect(p, TOK_SEMI, "';' after extern declaration", NULL)) {
+            goto function_error;
+        }
+        ast_add_function(p->program, function);
+        return 1;
     }
     if (!expect(p, TOK_LBRACE, "'{'", NULL)) {
         goto function_error;
@@ -1701,7 +1709,18 @@ static int parse_unit(Parser *parser)
 {
     while (peek(parser)->kind != TOK_EOF) {
         if (peek(parser)->kind == TOK_FN) {
-            if (!parse_function(parser, MODE_LOW)) {
+            if (!parse_function(parser, MODE_LOW, 0)) {
+                return 0;
+            }
+        } else if (peek(parser)->kind == TOK_IDENT &&
+                   strcmp(peek(parser)->text, "extern") == 0) {
+            ++parser->pos;
+            if (peek(parser)->kind != TOK_FN) {
+                set_error(parser, "line %d: expected 'fn' after 'extern'",
+                          peek(parser)->line);
+                return 0;
+            }
+            if (!parse_function(parser, MODE_LOW, 1)) {
                 return 0;
             }
         } else if (peek(parser)->kind == TOK_IDENT &&
@@ -1727,7 +1746,7 @@ static int parse_unit(Parser *parser)
                               peek(parser)->line);
                     return 0;
                 }
-                if (!parse_function(parser, mode)) {
+                if (!parse_function(parser, mode, 0)) {
                     return 0;
                 }
             } else {

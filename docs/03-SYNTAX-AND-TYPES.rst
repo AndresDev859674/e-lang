@@ -15,9 +15,11 @@ A ``.ess`` file is a sequence of function definitions and bitstruct definitions:
 
 .. code-block:: ebnf
 
-   program     = { function | bitstruct | struct } ;
+   program     = { function | extern_function | bitstruct | struct } ;
    function    = "fn" IDENT "(" [ param { "," param } ] ")"
                  [ "->" type ] "{" { statement } "}" ;
+   extern_function = "extern" "fn" IDENT "(" [ param { "," param } ] ")"
+                 [ "->" type ] ";" ;
    param       = IDENT ":" type ;
    struct      = "struct" IDENT "{" { field } "}" ;
    bitstruct   = [ "@endian" "(" ( "big" | "little" ) ")" ]
@@ -67,6 +69,19 @@ Functions and calls
 - Arguments are evaluated left to right.
 - The return value is the function's ``ret`` expression, or ``0`` when execution reaches the closing brace.
 - Native backends pass arguments using the target's integer calling convention (registers first, then the stack); the callee materializes parameters into ordinary stack slots.
+
+External functions
+~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: text
+
+   extern fn SDL_Init(flags: u32) -> u32;
+   extern fn SDL_Delay(ms: u32) -> u64;
+
+- ``extern fn`` declares a bodyless C-ABI function. It has no ``{ ... }`` block and ends with ``;``.
+- The name is emitted as an external assembler symbol (``extern`` in NASM, ``.extern`` in GNU ``as``), and calls use the target's C calling convention.
+- Link the providing library with ``-l<lib>`` (and ``-L<path>`` for a search directory). On ELF targets the compiler passes the platform dynamic loader and the ``-l`` flags to ``ld``.
+- Extern declarations participate in name resolution and arity checking like ordinary functions. ``main`` cannot be extern, and the bytecode backend rejects extern calls.
 
 .. _2-comments-and-whitespace:
 
@@ -730,7 +745,7 @@ These are real behaviours of the current compiler, not bugs in the documentation
 7. **No module system or globals.**
 8. **Register bindings are physical and unsafe.** The backend does not preserve bound registers across helper calls. Prefer callee-saved registers (``rbx``, ``r12``–``r15``) for values that must survive syscalls.
 9. **Aggregate operations are field/element based.** There are no aggregate initializers, whole-struct assignment, or struct return-by-value; use fields and elements.
-10. **Bytecode backend is a subset.** It supports unary operators, ``sizeof``, and straight-line user-function calls, but no ``if``/``while``, so recursive calls cannot terminate there, and struct/array values are rejected. See `11-EVM-BYTECODE.md <11-EVM-BYTECODE.rst>`_.
+10. **Bytecode backend is a subset.** It supports unary operators, ``sizeof``, and straight-line user-function calls, but no ``if``/``while``, so recursive calls cannot terminate there; struct/array values and extern calls are rejected. See `11-EVM-BYTECODE.md <11-EVM-BYTECODE.rst>`_.
 
 .. _12-next:
 

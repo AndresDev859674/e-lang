@@ -861,6 +861,11 @@ int codegen_arm32(FILE *out, const Program *program, char *err, size_t err_size)
     fprintf(out, ".syntax unified\n");
     fprintf(out, ".arm\n");
     fprintf(out, ".global main\n");
+    for (i = 0; i < program->function_count; ++i) {
+        if (program->functions[i].is_extern) {
+            fprintf(out, ".extern %s\n", program->functions[i].name);
+        }
+    }
 
     emit_strings(out, program);
     platform_emit_program_entry(out, "main");
@@ -868,6 +873,9 @@ int codegen_arm32(FILE *out, const Program *program, char *err, size_t err_size)
     emit_div_helper(out);
 
     for (i = 0; i < program->function_count; ++i) {
+        if (program->functions[i].is_extern) {
+            continue;
+        }
         emit_function(out, &program->functions[i]);
         fprintf(out, "\n");
     }

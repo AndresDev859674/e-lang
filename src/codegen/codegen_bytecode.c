@@ -223,6 +223,10 @@ static int emit_expr(Ctx *ctx, const Expr *expr, long long dst,
     case EXPR_CALL: {
         long long base = BC_TMP_BASE + ctx->tmp_top;
         size_t i;
+        if (expr->extern_call) {
+            snprintf(err, err_size, "bytecode: extern calls are not supported");
+            return 0;
+        }
         for (i = 0; i < expr->arg_count; ++i) {
             long long arg = tmp_alloc(ctx);
             if (!emit_expr(ctx, expr->args[i], arg, err, err_size)) return 0;
@@ -369,6 +373,10 @@ static int emit_stmt(Ctx *ctx, const Stmt *stmt, char *err, size_t err_size)
             long long base = BC_TMP_BASE + ctx->tmp_top;
             long long dest;
             size_t a;
+            if (stmt->extern_call) {
+                snprintf(err, err_size, "bytecode: extern calls are not supported");
+                return 0;
+            }
             for (a = 0; a < stmt->arg_count; ++a) {
                 long long arg = tmp_alloc(ctx);
                 if (!emit_expr(ctx, &stmt->args[a], arg, err, err_size)) {
@@ -512,7 +520,7 @@ int codegen_bytecode(Bytecode *out, const Program *program,
         const Function *fn = &program->functions[i];
         size_t s;
         long long zero;
-        if (fn == main_fn) {
+        if (fn == main_fn || fn->is_extern) {
             continue;
         }
         ctx.current_fn = fn->name;

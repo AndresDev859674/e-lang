@@ -22,6 +22,20 @@ int ess_run_command(const char *command);
 void ess_linker_select(EssLinkerKind kind);
 EssLinkerKind ess_linker_selected(void);
 
+/* Extra libraries and search paths collected from -l/-L (or build_link_lib). */
+void ess_add_link_library(const char *name);
+void ess_add_link_path(const char *path);
+size_t ess_link_library_count(void);
+const char *ess_link_library(size_t index);
+size_t ess_link_path_count(void);
+const char *ess_link_path(size_t index);
+
+/* Shell-quoted " -l<lib>" / " -L<path>" suffix, or an empty string.
+ * ess_link_elf_args also adds -dynamic-linker when libraries are present.
+ * The caller frees the result. Returns NULL on allocation failure. */
+char *ess_link_library_args(void);
+char *ess_link_elf_args(int is_64);
+
 /* Links a NASM COFF object into a PE32/PE32+ executable using the selected
  * linker. Returns 1 on success and fills err on failure. */
 int ess_link_windows(const char *obj_path, const char *exe_path, int is_64,
