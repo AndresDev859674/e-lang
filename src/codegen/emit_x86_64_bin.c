@@ -1,3 +1,7 @@
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "emit_x86_64_bin.h"
 
 #include "common.h"
@@ -8,7 +12,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
 #include <sys/stat.h>
+#endif
 
 /* In-process x86-64 assembler and executable writer.
  *
@@ -1442,12 +1448,16 @@ static int write_elf(Asm *a, const char *path, char *err, size_t err_size)
         snprintf(err, err_size, "cannot write '%s'", path);
         return 0;
     }
+#ifndef _WIN32
+    if (fchmod(fileno(file), 0755) != 0) {
+        fclose(file);
+        free(image);
+        snprintf(err, err_size, "cannot make '%s' executable", path);
+        return 0;
+    }
+#endif
     fclose(file);
     free(image);
-
-#ifndef _WIN32
-    chmod(path, 0755);
-#endif
     return 1;
 }
 
