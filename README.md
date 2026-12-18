@@ -16,6 +16,9 @@
 > [!NOTE]
 > This programming language is still VERY EARLY and not as advanced as C, so don't expect it to take us that long to reach version 1.0, And by the way, I'm doing this project purely out of passion. 
 
+> [!WARNING]
+> **E// is under active development.** Both the documentation and language syntax are subject to frequent changes. Avoid building production software with E// until a stable release is announced.
+
 E// is a direct response to C++'s endless complexity, hidden costs, and manual memory leaks, and to Rust's heavyweight borrow checker and Cargo ecosystem. It keeps the good parts—modern ergonomics, memory safety, portability—without the bloat: a tiny C99 compiler finishes in milliseconds, Arenas and Memory Sessions free memory deterministically with no GC and no borrow inference, and `@low`/`@high` make the boundary between hardware control and everyday convenience explicit.
 
 The programmer should be able to see, and control, exactly what the machine does—whether the program is a word-count CLI, a config parser, a sorting algorithm, a game, a kernel, or a boot sector. `@high` sessions give everyday code dynamic strings and vectors; `@low` keeps registers, raw opcodes, bit-exact structs, and hardware byte order available without an escape hatch. Source compiles to target-specific assembly (NASM or GNU as), the assembler and linker produce an ELF or flat binary, and the program talks to the kernel, firmware, or UART directly. There is no garbage collector, no hidden allocator, and no C runtime in the output.

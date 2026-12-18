@@ -22,8 +22,8 @@ Unicode true
   !define SRC_DIR "."
 !endif
 
-!define VERSION "0.4.0"
-!define VERSION4 "0.4.0.0"
+!define VERSION "0.5.0"
+!define VERSION4 "0.5.0.0"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\E-lang"
 !define APP_KEY "Software\e-lang"
 
