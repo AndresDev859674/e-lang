@@ -22,7 +22,7 @@ VM_OBJECTS := $(BUILD_DIR)/vm/essvm.o $(BUILD_DIR)/vm/vm.o \
 
 .PHONY: all clean test bootstrap advanced test-advanced test-endian \
         test-targets test-cross test-x86-16 test-arm32 test-riscv64 \
-        test-apps test-comments test-use test-build-sys test-tools test-extern test-sdl test-structs-cross test-mips-ppc test-win32 test-win64 test-mips-ppc-asm
+        test-apps test-comments test-use test-build-sys test-tools test-extern test-sdl test-no-nasm test-structs-cross test-mips-ppc test-win32 test-win64 test-mips-ppc-asm
 
 all: $(TARGET) $(VM_TARGET)
 
@@ -214,8 +214,32 @@ test-sdl: $(TARGET)
 	  echo "SDL2 demo: skipped (SDL2 not installed)"; \
 	fi
 
+# Direct machine-code output: no nasm, no ld.
+test-no-nasm: $(TARGET)
+	@mkdir -p $(BUILD_DIR)
+	@./$(TARGET) -nn examples/hello.ess -o $(BUILD_DIR)/hello_nn && \
+	  test "$$($(BUILD_DIR)/hello_nn)" = "Hello World!" && \
+	  echo "No-NASM test passed: hello (ELF64 direct)"
+	@./$(TARGET) -nn examples/fn_calls_test.ess -o $(BUILD_DIR)/fn_calls_nn && \
+	  expected="$$(printf '30 55 3628800 7 18446744073709551615 1 0')" && \
+	  actual="$$($(BUILD_DIR)/fn_calls_nn)" && \
+	  test "$$actual" = "$$expected" && \
+	  echo "No-NASM test passed: functions/recursion"
+	@./$(TARGET) -nn examples/structs_arrays_test.ess -o $(BUILD_DIR)/structs_nn && \
+	  expected="$$(printf '30 42 49 99 7 16 8 32 173 \nE//')" && \
+	  actual="$$($(BUILD_DIR)/structs_nn)" && \
+	  test "$$actual" = "$$expected" && \
+	  echo "No-NASM test passed: structs/arrays"
+	@./$(TARGET) -nn --target=win64 examples/hello.ess -o $(BUILD_DIR)/hello_nn.exe && \
+	  test "$$(od -An -tx1 -N2 $(BUILD_DIR)/hello_nn.exe | tr -d ' \n')" = "4d5a" && \
+	  echo "No-NASM test passed: win64 PE32+ (MZ signature)"
+	@if ./$(TARGET) -nn --target=arm32 examples/hello.ess -o $(BUILD_DIR)/bad_nn > $(BUILD_DIR)/bad_nn.err 2>&1; then \
+	  echo "-nn was accepted on arm32"; exit 1; \
+	fi && grep -q "only supported for x86_64-linux and win64" $(BUILD_DIR)/bad_nn.err && \
+	  echo "No-NASM check: unsupported target rejected (one line)"
+
 # Core language + bootstrap checks.
-test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments test-use test-build-sys test-tools test-extern test-sdl
+test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments test-use test-build-sys test-tools test-extern test-sdl test-no-nasm
 	@mkdir -p $(BUILD_DIR)
 	@./$(TARGET) examples/hello.ess -o $(BUILD_DIR)/hello && \
 	  output="$$($(BUILD_DIR)/hello)" && \

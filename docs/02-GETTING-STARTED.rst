@@ -134,7 +134,8 @@ The extra NUL is deliberate: builtins such as ``sys_open`` and ``sys_run`` expec
 
 .. code-block:: text
 
-   usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--org=addr] [--boot] [--emit-asm | --emit-bytecode | --vm]
+   usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--org=addr] [--boot] [--linker=builtin|zig|ld] [-l<lib>] [-L<path>] [--emit-asm | --emit-bytecode | --vm] [-nn | --no-nasm]
+          essc build [-f build.ess]
 
 Examples:
 
@@ -151,6 +152,11 @@ Examples:
    $ ./essc --target=x86_16 --boot examples/boot_ibm_pc.ess -o build/boot.bin
    $ ./essc --target=arm32 examples/bare_arm32.ess -o build/bare_arm32
    $ ./essc --target=riscv64 examples/bare_riscv64.ess -o build/bare_riscv64
+   $ ./essc examples/hello.ess -lSDL2 -o build/sdl_app
+   $ ./essc examples/hello.ess -Lbuild -lhelper -o build/app
+   $ ./essc -nn examples/hello.ess -o build/hello_nn   # no nasm, no ld
+   $ ./essc -nn --target=win64 examples/hello.ess -o build/hello_nn.exe
+   $ ./essc build -f demos/project_demo/build.ess
 
 Rules:
 
@@ -158,10 +164,12 @@ Rules:
 - Without ``-o``, the output is the input path without the extension. With ``--emit-bytecode``, the default extension is ``.essb``.
 - ``--emit-asm`` still links a native executable; it just does not delete ``<output>.asm``.
 - If assembly or linking fails, ``essc`` keeps the ``.asm`` file and prints its path for debugging.
-- ``--target`` selects a native backend (``x86_64-linux``, ``x86_64-freestanding``, ``x86_32``, ``x86_16``, ``arm32``, ``riscv64``). Bytecode modes ignore it. See `12-PORTING-GUIDE.md <12-PORTING-GUIDE.rst>`_.
+- ``--target`` selects a native backend (``x86_64-linux``, ``x86_64-freestanding``, ``x86_32``, ``x86_16``, ``arm32``, ``riscv64``, ``win32``, ``win64``, ``mips32``, ``mips64``, ``ppc32``, ``ppc64``). Bytecode modes ignore it. See `12-PORTING-GUIDE.md <12-PORTING-GUIDE.rst>`_.
 - ``--org`` and ``--boot`` configure the x86-16 flat binary; ``--boot`` pads to 512 bytes with the ``55 AA`` signature.
 - ``--vm`` and ``--emit-bytecode`` use the portable backend, which supports a smaller language subset. See `11-EVM-BYTECODE.md <11-EVM-BYTECODE.rst>`_.
 - ``--endian`` affects unannotated multi-byte types. Explicit ``be_*``/``le_*`` types and ``@endian`` bitstructs keep their declared order. See `07-ENDIANNESS.md <07-ENDIANNESS.rst>`_.
+- ``-l<lib>`` and ``-L<path>`` add libraries and search directories to the native link step. ELF targets also get the platform dynamic loader.
+- ``-nn`` / ``--no-nasm`` is **experimental**: it encodes x86-64 machine code in-process and writes the executable directly (ELF64 for ``x86_64-linux``, PE32+ with a kernel32 import table for ``win64``), invoking neither ``nasm`` nor ``ld``. Other targets are rejected with a one-line error.
 
 .. _5-run-the-test-suite:
 

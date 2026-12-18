@@ -840,6 +840,7 @@ static int write_pe(PeLink *l, const char *path, uint32_t entry_rva,
     uint32_t data_raw = align_up(l->data_size, PE_FILE_ALIGN);
     uint32_t header_end = 0x40u + 4u + 20u + opt_size;
     uint32_t headers_size;
+    uint32_t image_size;
     uint32_t text_off;
     uint32_t rdata_off;
     uint32_t data_off;
@@ -886,6 +887,7 @@ static int write_pe(PeLink *l, const char *path, uint32_t entry_rva,
         sections[nsec].rva = l->bss_rva;
         sections[nsec].vsize = l->bss_size;
         sections[nsec].raw_size = 0;
+        sections[nsec].raw_ptr = 0;
         sections[nsec].characteristics = 0xC0000080u;
         sections[nsec].data = NULL;
         ++nsec;
@@ -901,7 +903,12 @@ static int write_pe(PeLink *l, const char *path, uint32_t entry_rva,
         else if (strcmp(sections[i].name, ".rdata") == 0) sections[i].raw_ptr = rdata_off;
         else if (strcmp(sections[i].name, ".data") == 0) sections[i].raw_ptr = data_off;
         else sections[i].raw_ptr = 0;
+        /* A section with no file bytes must not claim a raw file offset. */
+        if (sections[i].raw_size == 0) {
+            sections[i].raw_ptr = 0;
+        }
     }
+    image_size = align_up(l->image_size, PE_SECTION_ALIGN);
 
     headers = (unsigned char *)ess_malloc(headers_size);
     memset(headers, 0, headers_size);
@@ -936,14 +943,14 @@ static int write_pe(PeLink *l, const char *path, uint32_t entry_rva,
         wr64(opt + 24, image_base64);
         wr32(opt + 32, PE_SECTION_ALIGN);
         wr32(opt + 36, PE_FILE_ALIGN);
-        wr16(opt + 40, 6);
-        wr16(opt + 42, 0);
+        wr16(opt + 40, 5);              /* MajorOperatingSystemVersion */
+        wr16(opt + 42, 2);              /* MinorOperatingSystemVersion */
         wr16(opt + 44, 0);
         wr16(opt + 46, 0);
-        wr16(opt + 48, 6);
-        wr16(opt + 50, 0);
+        wr16(opt + 48, 5);              /* MajorSubsystemVersion */
+        wr16(opt + 50, 2);              /* MinorSubsystemVersion */
         wr32(opt + 52, 0);
-        wr32(opt + 56, l->image_size);
+        wr32(opt + 56, image_size);
         wr32(opt + 60, headers_size);
         wr32(opt + 64, 0);
         wr16(opt + 68, 3);
@@ -968,14 +975,14 @@ static int write_pe(PeLink *l, const char *path, uint32_t entry_rva,
         wr32(opt + 28, image_base32);
         wr32(opt + 32, PE_SECTION_ALIGN);
         wr32(opt + 36, PE_FILE_ALIGN);
-        wr16(opt + 40, 6);
-        wr16(opt + 42, 0);
+        wr16(opt + 40, 5);              /* MajorOperatingSystemVersion */
+        wr16(opt + 42, 1);              /* MinorOperatingSystemVersion */
         wr16(opt + 44, 0);
         wr16(opt + 46, 0);
-        wr16(opt + 48, 6);
-        wr16(opt + 50, 0);
+        wr16(opt + 48, 5);              /* MajorSubsystemVersion */
+        wr16(opt + 50, 1);              /* MinorSubsystemVersion */
         wr32(opt + 52, 0);
-        wr32(opt + 56, l->image_size);
+        wr32(opt + 56, image_size);
         wr32(opt + 60, headers_size);
         wr32(opt + 64, 0);
         wr16(opt + 68, 3);
