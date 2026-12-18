@@ -1,5 +1,6 @@
 CC ?= gcc
 CFLAGS := -std=c99 -Wall -Wextra -pedantic
+LDFLAGS ?=
 
 SRC_DIR := src
 BUILD_DIR := build
@@ -27,10 +28,10 @@ VM_OBJECTS := $(BUILD_DIR)/vm/essvm.o $(BUILD_DIR)/vm/vm.o \
 all: $(TARGET) $(VM_TARGET)
 
 $(TARGET): $(OBJECTS)
-	$(CC) $(CFLAGS) -o $@ $(OBJECTS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJECTS)
 
 $(VM_TARGET): $(VM_OBJECTS)
-	$(CC) $(CFLAGS) -o $@ $(VM_OBJECTS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(VM_OBJECTS)
 
 $(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
 	@mkdir -p $(dir $@)

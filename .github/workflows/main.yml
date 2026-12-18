@@ -94,7 +94,11 @@ jobs:
             sudo apt-get install -y nsis
           fi
       - name: Build
-        run: make CC="${{ matrix.cc }}" TARGET=essc.exe VM_TARGET=essvm.exe
+        run: |
+          if [ "${{ matrix.arch }}" = "i386" ]; then
+            export LDFLAGS="-Wl,--major-os-version,5,--minor-os-version,1,--major-subsystem-version,5,--minor-subsystem-version,1"
+          fi
+          make CC="${{ matrix.cc }}" LDFLAGS="$LDFLAGS" TARGET=essc.exe VM_TARGET=essvm.exe
       - name: Prepare NASM
         if: matrix.variant != 'minimal'
         run: |
@@ -105,7 +109,10 @@ jobs:
           curl -fsSL -o nasm.tar.xz "${NASM_HOST}${NASM_SRC}"
           tar -xf nasm.tar.xz
           cd nasm-2.16.03
-          ./configure --host="${host_triple}"
+          if [ "${{ matrix.arch }}" = "i386" ]; then
+            export LDFLAGS="-Wl,--major-os-version,5,--minor-os-version,1,--major-subsystem-version,5,--minor-subsystem-version,1"
+          fi
+          ./configure --host="${host_triple}" LDFLAGS="${LDFLAGS}"
           make -j"$(nproc)" nasm.exe
           cp nasm.exe ../nasm.exe
           cp LICENSE ../LICENSE.nasm
