@@ -1,0 +1,110 @@
+---
+kind: pipeline
+type: docker
+name: linux-builds
+
+platform:
+  os: linux
+  arch: amd64
+
+steps:
+  - name: build-linux-targets
+    image: alpine:latest
+    commands:
+      - apk add --no-cache make zig tar gzip
+      - mkdir -p release_assets
+      - |
+        for pair in \
+          "linux-amd64:x86_64-linux-gnu" \
+          "linux-armv7:arm-linux-gnueabihf" \
+          "linux-arm64:aarch64-linux-gnu" \
+          "linux-riscv64:riscv64-linux-gnu"
+        do
+          name="$${pair%%:*}"
+          target="$${pair#*:}"
+          make clean
+          make CC="zig cc -target $${target}"
+          tar -czf "release_assets/e-lang-$${name}.tar.gz" essc essvm LICENSE README.md
+        done
+
+trigger:
+  branch:
+    - master
+  event:
+    - push
+    - pull_request
+
+---
+kind: pipeline
+type: docker
+name: windows-builds
+
+platform:
+  os: linux
+  arch: amd64
+
+steps:
+  - name: build-windows-targets
+    image: ubuntu:24.04
+    environment:
+      DEBIAN_FRONTEND: noninteractive
+    commands:
+      - apt-get update
+      - apt-get install -y gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 make curl unzip zip xz-utils nsis
+      - mkdir -p release_assets
+      - |
+        # Compilar NASM 64-bit y 32-bit desde fuente contra msvcrt.dll
+        curl -fsSL -o nasm.tar.xz "https://nasm.us"
+        tar -xf nasm.tar.xz
+        (cd nasm-2.16.03 && ./configure --host=x86_64-w64-mingw32 && make -j"$(nproc)" nasm.exe && cp nasm.exe ../nasm-amd64.exe && cp LICENSE ../LICENSE.nasm)
+        (cd nasm-2.16.03 && make distclean && ./configure --host=i686-w64-mingw32 && make -j"$(nproc)" nasm.exe && cp nasm.exe ../nasm-i386.exe)
+      - |
+        # Descargar Zig Windows runtimes para variantes -zig
+        for zarch in x86_64 x86; do
+          curl -fsSL -o "zig-$${zarch}.zip" "https://ziglang.org{zarch}-0.14.0.zip"
+          unzip -q "zig-$${zarch}.zip" -d "zig-dist-$${zarch}"
+          cp "$(find "zig-dist-$${zarch}" -name zig.exe | head -1)" "zig-$${zarch}.exe"
+          cp "$(find "zig-dist-$${zarch}" -iname 'LICENSE*' | head -1)" LICENSE.zig
+        done
+        mkdir -p zig/lib/std
+        printf 'Marker directory: the full Zig standard library is not bundled.\n' > zig/lib/std/README.txt
+      - |
+        # Generar las 8 variantes de Windows (standard, zig, minimal, installer)
+        for spec in \
+          "windows-amd64:x86_64-w64-mingw32-gcc:amd64:standard:false" \
+          "windows-386:i686-w64-mingw32-gcc:i386:standard:false" \
+          "windows-amd64-zig:x86_64-w64-mingw32-gcc:amd64:zig:false" \
+          "windows-386-zig:i686-w64-mingw32-gcc:i386:zig:false" \
+          "windows-amd64-minimal:x86_64-w64-mingw32-gcc:amd64:minimal:false" \
+          "windows-386-minimal:i686-w64-mingw32-gcc:i386:minimal:false" \
+          "windows-amd64-installer:x86_64-w64-mingw32-gcc:amd64:standard:true" \
+          "windows-386-installer:i686-w64-mingw32-gcc:i386:standard:true"
+        do
+          IFS=: read -r name cc arch variant installer <<EOF
+        $${spec}
+        EOF
+          make clean
+          make CC="$${cc}" TARGET=essc.exe VM_TARGET=essvm.exe
+          rm -f nasm.exe zig.exe
+          if [ "$${variant}" != "minimal" ]; then
+            cp "nasm-$${arch}.exe" nasm.exe
+          fi
+          if [ "$${variant}" = "zig" ]; then
+            if [ "$${arch}" = "amd64" ]; then cp zig-x86_64.exe zig.exe; else cp zig-x86.exe zig.exe; fi
+          fi
+          if [ "$${installer}" = "true" ]; then
+            makensis -DARCH="$${arch}" -DOUT_FILE="$PWD/release_assets/e-lang-$${name}.exe" -DSRC_DIR="$PWD" etc/installer_win.nsi
+          else
+            files="essc.exe essvm.exe LICENSE README.md"
+            [ "$${variant}" != "minimal" ] && files="$${files} nasm.exe LICENSE.nasm"
+            [ "$${variant}" = "zig" ] && files="$${files} zig.exe LICENSE.zig zig/lib/std/README.txt"
+            zip -r "release_assets/e-lang-$${name}.zip" $${files}
+          fi
+        done
+
+trigger:
+  branch:
+    - master
+  event:
+    - push
+    - pull_request
