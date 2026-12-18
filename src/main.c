@@ -25,7 +25,7 @@ static void usage(FILE *stream)
             "usage: essc <input.ess> [-o output] "
             "[--target=x86_64-linux|x86_64-freestanding|x86_32|x86_16|arm32|riscv64|win32|win64|mips32|mips64|ppc32|ppc64] "
             "[--endian=little|big] [--org=addr] [--boot] "
-            "[--linker=builtin|zig|ld] "
+            "[--linker=builtin|zig|ld] [-l<lib>] [-L<path>] "
             "[--emit-asm | --emit-bytecode | --vm]\n"
             "       essc build [-f build.ess]\n");
 }
@@ -155,6 +155,22 @@ int main(int argc, char **argv)
             if (!select_linker(argv[i])) {
                 return 1;
             }
+        } else if (strncmp(argv[i], "-l", 2) == 0 && argv[i][2] != '\0') {
+            ess_add_link_library(argv[i] + 2);
+        } else if (strcmp(argv[i], "-l") == 0) {
+            if (++i >= argc) {
+                fprintf(stderr, "essc: -l needs a library name\n");
+                return 1;
+            }
+            ess_add_link_library(argv[i]);
+        } else if (strncmp(argv[i], "-L", 2) == 0 && argv[i][2] != '\0') {
+            ess_add_link_path(argv[i] + 2);
+        } else if (strcmp(argv[i], "-L") == 0) {
+            if (++i >= argc) {
+                fprintf(stderr, "essc: -L needs a search path\n");
+                return 1;
+            }
+            ess_add_link_path(argv[i]);
         } else if (strncmp(argv[i], "--target=", 9) == 0) {
             target_name = argv[i] + 9;
         } else if (strcmp(argv[i], "--target") == 0) {

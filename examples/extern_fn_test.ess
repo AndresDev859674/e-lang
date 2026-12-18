@@ -1,0 +1,16 @@
+// extern fn: call a C-ABI function from a dynamically linked shared library.
+// The Makefile builds tests/helper_fn.c into build/libhelper_fn.so and passes
+// -Lbuild -lhelper_fn.
+
+extern fn helper_add(a: u64, b: u64) -> u64;
+
+fn main() -> u64 {
+    let result: u64 = helper_add(20, 22);
+    if (result == 42) {
+        sys_write(1, "extern ok\n", 10);
+    } else {
+        sys_write(1, "extern failed\n", 14);
+        ret 1;
+    }
+    ret 0;
+}

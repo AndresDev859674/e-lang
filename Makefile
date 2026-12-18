@@ -22,7 +22,7 @@ VM_OBJECTS := $(BUILD_DIR)/vm/essvm.o $(BUILD_DIR)/vm/vm.o \
 
 .PHONY: all clean test bootstrap advanced test-advanced test-endian \
         test-targets test-cross test-x86-16 test-arm32 test-riscv64 \
-        test-apps test-comments test-use test-build-sys test-tools test-structs-cross test-mips-ppc test-win32 test-win64 test-mips-ppc-asm
+        test-apps test-comments test-use test-build-sys test-tools test-extern test-sdl test-structs-cross test-mips-ppc test-win32 test-win64 test-mips-ppc-asm
 
 all: $(TARGET) $(VM_TARGET)
 
@@ -190,8 +190,32 @@ test-tools: $(TARGET)
 	  grep -q "2 finding(s)" $(BUILD_DIR)/audit_risky.out && \
 	  echo "Audit test passed: hw_test.ess flagged raw/asm (non-zero exit)"
 
+# extern fn + dynamic shared library (ELF check runs on Linux).
+test-extern: $(TARGET)
+	@if [ "$$(uname -s)" = "Linux" ]; then \
+	  mkdir -p $(BUILD_DIR); \
+	  $(CC) -shared -fPIC -o $(BUILD_DIR)/libhelper_fn.so tests/helper_fn.c && \
+	  ./$(TARGET) examples/extern_fn_test.ess -L$(BUILD_DIR) -lhelper_fn \
+	    -o $(BUILD_DIR)/extern_fn_test && \
+	  LD_LIBRARY_PATH=$(BUILD_DIR) $(BUILD_DIR)/extern_fn_test | grep -q "extern ok" && \
+	  echo "Extern fn test passed: dynamic shared-library call"; \
+	else \
+	  echo "extern fn test: skipped (ELF shared-library check runs on Linux)"; \
+	fi
+
+# SDL2 demo is optional: build it only when SDL2 is available.
+test-sdl: $(TARGET)
+	@if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists sdl2; then \
+	  rm -rf demos/sdl_demo/build; \
+	  ./$(TARGET) build -f demos/sdl_demo/build.ess && \
+	  test -x demos/sdl_demo/build/sdl_demo && \
+	  echo "SDL2 demo built: demos/sdl_demo/build/sdl_demo"; \
+	else \
+	  echo "SDL2 demo: skipped (SDL2 not installed)"; \
+	fi
+
 # Core language + bootstrap checks.
-test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments test-use test-build-sys test-tools
+test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments test-use test-build-sys test-tools test-extern test-sdl
 	@mkdir -p $(BUILD_DIR)
 	@./$(TARGET) examples/hello.ess -o $(BUILD_DIR)/hello && \
 	  output="$$($(BUILD_DIR)/hello)" && \

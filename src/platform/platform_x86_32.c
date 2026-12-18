@@ -109,22 +109,43 @@ int platform_x86_32_assemble_and_link(const char *asm_path, const char *obj_path
     char *qasm = ess_shell_quote(asm_path);
     char *qobj = ess_shell_quote(obj_path);
     char *qexe = ess_shell_quote(exe_path);
-    char command[1024];
+    char *extra = NULL;
+    char *command = NULL;
+    int needed;
     int ok = 0;
 
     if (qasm == NULL || qobj == NULL || qexe == NULL) {
         fprintf(stderr, "essc: out of memory while preparing the link command\n");
         goto done;
     }
-    snprintf(command, sizeof(command),
-             "nasm -f elf32 %s -o %s && ld -m elf_i386 %s -o %s",
-             qasm, qobj, qobj, qexe);
+    extra = ess_link_elf_args(0);
+    if (extra == NULL) {
+        fprintf(stderr, "essc: out of memory while preparing the link command\n");
+        goto done;
+    }
+    needed = snprintf(NULL, 0,
+                      "nasm -f elf32 %s -o %s && ld -m elf_i386%s %s -o %s",
+                      qasm, qobj, extra, qobj, qexe);
+    if (needed < 0) {
+        fprintf(stderr, "essc: cannot build the link command\n");
+        goto done;
+    }
+    command = (char *)malloc((size_t)needed + 1);
+    if (command == NULL) {
+        fprintf(stderr, "essc: out of memory while preparing the link command\n");
+        goto done;
+    }
+    snprintf(command, (size_t)needed + 1,
+             "nasm -f elf32 %s -o %s && ld -m elf_i386%s %s -o %s",
+             qasm, qobj, extra, qobj, qexe);
     ok = ess_run_command(command);
     if (!ok) {
         fprintf(stderr, "essc: nasm/ld failed for x86_32\n");
     }
 
 done:
+    free(command);
+    free(extra);
     free(qasm);
     free(qobj);
     free(qexe);

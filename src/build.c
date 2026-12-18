@@ -96,6 +96,8 @@ typedef struct {
     size_t c_exe_count;
     char *link_objects[BUILD_MAX_ITEMS];
     size_t link_object_count;
+    char *link_libs[BUILD_MAX_ITEMS];
+    size_t link_lib_count;
     CBuildLib static_libs[BUILD_MAX_ITEMS];
     size_t static_lib_count;
 } Build;
@@ -232,6 +234,7 @@ static int is_build_builtin(const char *name)
            strcmp(name, "build_c_exe") == 0 ||
            strcmp(name, "build_link_obj") == 0 ||
            strcmp(name, "build_static_lib") == 0 ||
+           strcmp(name, "build_link_lib") == 0 ||
            strcmp(name, "build_cmd") == 0;
 }
 
@@ -365,6 +368,19 @@ static int run_build_builtin(Build *b, const char *name, Value *args,
             return 0;
         }
         b->link_objects[b->link_object_count++] =
+            ess_strndup(value_text(&args[0]), strlen(value_text(&args[0])));
+        return 1;
+    }
+    if (strcmp(name, "build_link_lib") == 0) {
+        if (arg_count != 1) {
+            build_error(b, "line %d: build_link_lib needs one library name", line);
+            return 0;
+        }
+        if (b->link_lib_count >= BUILD_MAX_ITEMS) {
+            build_error(b, "line %d: too many link libraries", line);
+            return 0;
+        }
+        b->link_libs[b->link_lib_count++] =
             ess_strndup(value_text(&args[0]), strlen(value_text(&args[0])));
         return 1;
     }
@@ -1085,6 +1101,9 @@ static int run_c_exe(Build *b, const char *out_dir, CBuildExe *target)
         ok = sb_append(&command, " ") &&
              sb_append_quoted(&command, target->objects[i]);
     }
+    for (i = 0; ok && i < b->link_lib_count; ++i) {
+        ok = sb_append(&command, " -l") && sb_append(&command, b->link_libs[i]);
+    }
     ok = ok && sb_append(&command, " -o ") &&
          sb_append_quoted(&command, output);
     if (!ok) {
@@ -1152,6 +1171,9 @@ static int run_manifest(Build *b, const char *essc_path)
         for (o = 0; o < b->option_count; ++o) {
             cap += 4 * (strlen(b->options[o]) + 4);
         }
+        for (o = 0; o < b->link_lib_count; ++o) {
+            cap += 4 * (strlen(b->link_libs[o]) + 4);
+        }
         command = (char *)ess_malloc(cap);
         n = snprintf(command, cap, "%s %s -o %s",
                      quoted_essc, quoted_src, quoted_out);
@@ -1203,6 +1225,19 @@ static int run_manifest(Build *b, const char *essc_path)
             char *quoted_opt = quote_arg(b->options[o]);
             n = snprintf(command + used, cap - used, " %s", quoted_opt);
             free(quoted_opt);
+            if (n < 0 || (size_t)n >= cap - used) {
+                fprintf(stderr, "essc build: command line is too long\n");
+                free(quoted_essc);
+                free(quoted_src);
+                free(quoted_out);
+                free(command);
+                free(output);
+                return 0;
+            }
+            used += (size_t)n;
+        }
+        for (o = 0; o < b->link_lib_count; ++o) {
+            n = snprintf(command + used, cap - used, " -l%s", b->link_libs[o]);
             if (n < 0 || (size_t)n >= cap - used) {
                 fprintf(stderr, "essc build: command line is too long\n");
                 free(quoted_essc);

@@ -1010,6 +1010,7 @@ static int check_expr(Ctx *ctx, Expr *expr, char *err, size_t err_size)
         expr->width = callee->return_width;
         expr->endian = resolve_endian(ctx, callee->return_endian);
         expr->elem_size = width_bytes(callee->return_width);
+        expr->extern_call = callee->is_extern;
         return 1;
     }
 
@@ -1323,6 +1324,7 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
                     return 0;
                 }
                 stmt->user_call = 1;
+                stmt->extern_call = callee->is_extern;
             }
             for (a = 0; a < stmt->arg_count; ++a) {
                 if (!check_expr(ctx, &stmt->args[a], err, err_size)) {
@@ -1574,6 +1576,10 @@ static int analyze_function(Program *program, Function *function,
     size_t start;
     size_t i;
 
+    if (function->is_extern) {
+        return 1;   /* declaration only: no body or frame to analyze */
+    }
+
     memset(&ctx, 0, sizeof(ctx));
     ctx.program = program;
     ctx.mode = function->mode;
@@ -1662,6 +1668,10 @@ int analyzer_analyze(Program *program, char *err, size_t err_size)
             }
         }
         if (strcmp(fn->name, "main") == 0) {
+            if (fn->is_extern) {
+                set_error(err, err_size, "line %d: 'main' cannot be extern", fn->line);
+                return 0;
+            }
             main_fn = fn;
         }
     }

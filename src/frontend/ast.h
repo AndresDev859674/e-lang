@@ -143,6 +143,7 @@ typedef struct Expr {
     int base_is_array;          /* INDEX: base is a fixed array */
     int base_is_ptr;            /* FIELD: base holds a pointer */
     int field_is_meta;          /* FIELD: str/vec .ptr/.len pseudo-field */
+    int extern_call;            /* CALL: callee is an extern fn */
     size_t stride;              /* INDEX: element stride in bytes */
     int line;
 } Expr;
@@ -210,6 +211,7 @@ struct Stmt {
     int initialized;            /* LET: an initializer expression was given */
     int base_is_array;          /* INDEX_SET / ASSIGN field: base is an array */
     int base_is_ptr;            /* ASSIGN field: base holds a pointer */
+    int extern_call;            /* CALL: callee is an extern fn */
     size_t stride;              /* INDEX_SET: element stride in bytes */
     int line;
 };
@@ -236,6 +238,7 @@ typedef struct {
     char *return_struct_name;
     size_t return_array_count;
     int mode;                   /* HybridMode: @low or @high */
+    int is_extern;              /* bodyless C-ABI declaration */
     Param *params;
     size_t param_count;
     Stmt *body;

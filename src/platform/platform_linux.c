@@ -413,6 +413,7 @@ int platform_linux_assemble_and_link(const char *asm_path, const char *obj_path,
     char *quoted_asm = ess_shell_quote(asm_path);
     char *quoted_obj = ess_shell_quote(obj_path);
     char *quoted_exe = ess_shell_quote(exe_path);
+    char *extra = NULL;
     char *command = NULL;
     int needed;
     int status;
@@ -421,8 +422,13 @@ int platform_linux_assemble_and_link(const char *asm_path, const char *obj_path,
         fprintf(stderr, "essc: out of memory while preparing the link command\n");
         goto fail;
     }
-    needed = snprintf(NULL, 0, "nasm -f elf64 %s -o %s && ld %s -o %s",
-                      quoted_asm, quoted_obj, quoted_obj, quoted_exe);
+    extra = ess_link_elf_args(1);
+    if (extra == NULL) {
+        fprintf(stderr, "essc: out of memory while preparing the link command\n");
+        goto fail;
+    }
+    needed = snprintf(NULL, 0, "nasm -f elf64 %s -o %s && ld%s %s -o %s",
+                      quoted_asm, quoted_obj, extra, quoted_obj, quoted_exe);
     if (needed < 0) {
         fprintf(stderr, "essc: cannot build the link command\n");
         goto fail;
@@ -433,11 +439,12 @@ int platform_linux_assemble_and_link(const char *asm_path, const char *obj_path,
         goto fail;
     }
     snprintf(command, (size_t)needed + 1,
-             "nasm -f elf64 %s -o %s && ld %s -o %s",
-             quoted_asm, quoted_obj, quoted_obj, quoted_exe);
+             "nasm -f elf64 %s -o %s && ld%s %s -o %s",
+             quoted_asm, quoted_obj, extra, quoted_obj, quoted_exe);
 
     status = system(command);
     free(command);
+    free(extra);
     free(quoted_asm);
     free(quoted_obj);
     free(quoted_exe);
@@ -449,6 +456,7 @@ int platform_linux_assemble_and_link(const char *asm_path, const char *obj_path,
 
 fail:
     free(command);
+    free(extra);
     free(quoted_asm);
     free(quoted_obj);
     free(quoted_exe);

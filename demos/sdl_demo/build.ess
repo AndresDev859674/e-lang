@@ -1,0 +1,8 @@
+// Builds the SDL2 demo against the system SDL2 shared library.
+
+fn main() -> u64 {
+    build_out_dir("build");
+    build_exe("sdl_demo", "main.ess");
+    build_link_lib("SDL2");
+    ret 0;
+}
