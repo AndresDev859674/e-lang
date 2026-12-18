@@ -28,11 +28,17 @@ Unicode true
 !define APP_KEY "Software\e-lang"
 
 ; Matte-black and dark-gray palette: #1E1E1E / #252526 background,
-; #EAEAEA text. The mascot is the only bitmap used (Welcome/Finish sidebar).
+; #EAEAEA text. All installer artwork lives in assets/installer/.
 !define MUI_BGCOLOR "1E1E1E"
 !define MUI_TEXTCOLOR "EAEAEA"
-!define MUI_WELCOMEFINISHPAGE_BITMAP "${SRC_DIR}/assets/mascot.bmp"
+!define MUI_ICON "${SRC_DIR}/assets/installer/logo.ico"
+!define MUI_UNICON "${SRC_DIR}/assets/installer/logo.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "${SRC_DIR}/assets/installer/mascot.bmp"
 !define MUI_WELCOMEFINISHPAGE_BITMAP_NOSTRETCH
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_HEADERIMAGE_BITMAP "${SRC_DIR}/assets/installer/logo_header.bmp"
+!define MUI_HEADERIMAGE_UNBITMAP "${SRC_DIR}/assets/installer/logo_header.bmp"
 
 Name "E// ${VERSION} (${ARCH})"
 OutFile "${OUT_FILE}"
@@ -180,18 +186,22 @@ Function un.RemoveFromPath
   SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000
 FunctionEnd
 
-; Recolors the page dialog and its child controls. $HWNDPARENT is the page
-; dialog inside an MUI show callback.
+; Recolors the inner page dialog and its child controls. $HWNDPARENT is the
+; outer page window inside an MUI show callback; the inner #32770 dialog owns
+; the page controls.
 Function SetDarkColors
-  SetCtlColors $HWNDPARENT 0xEAEAEA 0x1E1E1E
-  StrCpy $0 1000
+  FindWindow $0 "#32770" "" $HWNDPARENT
+  ${If} $0 != 0
+    SetCtlColors $0 0xEAEAEA 0x1E1E1E
+  ${EndIf}
+  StrCpy $2 1000
   DarkColors_loop:
-    GetDlgItem $1 $HWNDPARENT $0
+    GetDlgItem $1 $0 $2
     StrCmp $1 0 DarkColors_next
     SetCtlColors $1 0xEAEAEA 0x1E1E1E
   DarkColors_next:
-    IntOp $0 $0 + 1
-    IntCmp $0 1200 DarkColors_done DarkColors_loop DarkColors_done
+    IntOp $2 $2 + 1
+    IntCmp $2 1200 DarkColors_done DarkColors_loop DarkColors_done
   DarkColors_done:
 FunctionEnd
 
@@ -201,18 +211,26 @@ FunctionEnd
 
 Function LicenseShow
   Call SetDarkColors
+  SetCtlColors $mui.LicensePage.Text 0xEAEAEA 0x1E1E1E
+  SetCtlColors $mui.LicensePage.LicenseText 0xEAEAEA 0x161616
 FunctionEnd
 
 Function ComponentsShow
   Call SetDarkColors
+  SetCtlColors $mui.ComponentsPage.Text 0xEAEAEA 0x1E1E1E
+  SetCtlColors $mui.ComponentsPage.SpaceRequired 0xEAEAEA 0x1E1E1E
 FunctionEnd
 
 Function DirectoryShow
   Call SetDarkColors
+  SetCtlColors $mui.DirectoryPage.Text 0xEAEAEA 0x1E1E1E
+  SetCtlColors $mui.DirectoryPage.SpaceRequired 0xEAEAEA 0x1E1E1E
+  SetCtlColors $mui.DirectoryPage.SpaceAvailable 0xEAEAEA 0x1E1E1E
 FunctionEnd
 
 Function InstFilesShow
   Call SetDarkColors
+  SetCtlColors $mui.InstFilesPage.Text 0xEAEAEA 0x1E1E1E
 FunctionEnd
 
 Function FinishShow
