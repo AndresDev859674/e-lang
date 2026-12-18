@@ -59,6 +59,7 @@ VIAddVersionKey "CompanyName" "E// (e-lang) authors"
 
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_NOAUTOCLOSE
+!define MUI_CUSTOMFUNCTION_GUIINIT CustomGUIInit
 
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW WelcomeShow
 !insertmacro MUI_PAGE_WELCOME
@@ -189,6 +190,10 @@ FunctionEnd
 ; Recolors the inner page dialog and its child controls. $HWNDPARENT is the
 ; outer page window inside an MUI show callback; the inner #32770 dialog owns
 ; the page controls.
+Function CustomGUIInit
+  SetCtlColors $HWNDPARENT 0xEAEAEA 0x1E1E1E
+FunctionEnd
+
 Function SetDarkColors
   FindWindow $0 "#32770" "" $HWNDPARENT
   ${If} $0 != 0
@@ -219,6 +224,8 @@ Function ComponentsShow
   Call SetDarkColors
   SetCtlColors $mui.ComponentsPage.Text 0xEAEAEA 0x1E1E1E
   SetCtlColors $mui.ComponentsPage.SpaceRequired 0xEAEAEA 0x1E1E1E
+  SendMessage $mui.ComponentsPage.Components 0x111D 0 0x1E1E1E
+  SendMessage $mui.ComponentsPage.Components 0x111E 0 0xEAEAEA
 FunctionEnd
 
 Function DirectoryShow
