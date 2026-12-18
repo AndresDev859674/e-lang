@@ -17,6 +17,11 @@ static int is_add_or_sub(int op)
     return op == BINOP_ADD || op == BINOP_SUB;
 }
 
+static int expr_is_aggregate(const Expr *expr)
+{
+    return expr->array_count > 0 || expr->type == TYPE_STRUCT;
+}
+
 typedef struct {
     const char *name;
     size_t pc;
@@ -138,7 +143,12 @@ static int emit_expr(Ctx *ctx, const Expr *expr, long long dst,
 
     case EXPR_IDENT:
     case EXPR_MOVE: {
-        long long src = expr_base(ctx, expr);
+        long long src;
+        if (expr->kind == EXPR_IDENT && expr_is_aggregate(expr)) {
+            snprintf(err, err_size, "bytecode: struct and array values are not supported");
+            return 0;
+        }
+        src = expr_base(ctx, expr);
         if (src < 0) {
             snprintf(err, err_size, "too many bytecode registers");
             return 0;
@@ -148,8 +158,14 @@ static int emit_expr(Ctx *ctx, const Expr *expr, long long dst,
     }
 
     case EXPR_INDEX: {
-        long long index = tmp_alloc(ctx);
-        long long size = expr->endian == ENDIAN_BIG
+        long long index;
+        long long size;
+        if (expr->base_is_array || expr->struct_def != NULL) {
+            snprintf(err, err_size, "bytecode: struct and array indexing is not supported");
+            return 0;
+        }
+        index = tmp_alloc(ctx);
+        size = expr->endian == ENDIAN_BIG
             ? -(long long)expr->elem_size : (long long)expr->elem_size;
         if (!emit_expr(ctx, expr->sub, index, err, err_size)) return 0;
         bytecode_emit(bc, OP_INDEX_LOAD, expr_base(ctx, expr), index, size, dst);
@@ -189,7 +205,11 @@ static int emit_expr(Ctx *ctx, const Expr *expr, long long dst,
     }
 
     case EXPR_FIELD:
-        snprintf(err, err_size, "bytecode: session fields not supported");
+        if (expr->field_is_meta) {
+            snprintf(err, err_size, "bytecode: session fields not supported");
+        } else {
+            snprintf(err, err_size, "bytecode: struct fields not supported");
+        }
         return 0;
 
     case EXPR_UNARY:
@@ -217,6 +237,10 @@ static int emit_expr(Ctx *ctx, const Expr *expr, long long dst,
         }
         break;
     }
+
+    case EXPR_SIZEOF:
+        bytecode_emit(bc, OP_CONST, (long long)expr->type_size, dst, 0, 0);
+        break;
 
     case EXPR_BITPACK: {
         const BitStruct *layout = expr->layout;
@@ -284,6 +308,10 @@ static int emit_stmt(Ctx *ctx, const Stmt *stmt, char *err, size_t err_size)
                      stmt->type == TYPE_STR ? "str" : "vec<T>");
             return 0;
         }
+        if (stmt->array_count > 0 || stmt->type == TYPE_STRUCT) {
+            snprintf(err, err_size, "bytecode: struct and array locals are not supported");
+            return 0;
+        }
         return emit_expr(ctx, &stmt->value, (long long)stmt->slot, err, err_size);
 
     case STMT_REG: {
@@ -298,6 +326,10 @@ static int emit_stmt(Ctx *ctx, const Stmt *stmt, char *err, size_t err_size)
     case STMT_ASSIGN: {
         long long slot = stmt->reg_name != NULL
             ? reg_slot(ctx, stmt->reg_name) : (long long)stmt->slot;
+        if (stmt->field != NULL) {
+            snprintf(err, err_size, "bytecode: struct field assignment is not supported");
+            return 0;
+        }
         if (stmt->type == TYPE_STR || stmt->type == TYPE_VEC) {
             snprintf(err, err_size, "bytecode: session-backed assignment not supported");
             return 0;
@@ -310,9 +342,15 @@ static int emit_stmt(Ctx *ctx, const Stmt *stmt, char *err, size_t err_size)
     }
 
     case STMT_INDEX_SET: {
-        long long index = tmp_alloc(ctx);
-        long long value = tmp_alloc(ctx);
+        long long index;
+        long long value;
         int ok;
+        if (stmt->base_is_array || stmt->field != NULL) {
+            snprintf(err, err_size, "bytecode: array and struct stores are not supported");
+            return 0;
+        }
+        index = tmp_alloc(ctx);
+        value = tmp_alloc(ctx);
         ok = emit_expr(ctx, &stmt->index, index, err, err_size) &&
              emit_expr(ctx, &stmt->value, value, err, err_size);
         if (ok) {

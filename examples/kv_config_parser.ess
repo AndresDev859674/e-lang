@@ -20,11 +20,11 @@ fn main() -> u64 {
                 }
                 if (text[i] == 10) { /* '\n' */
                     if (eq > line_start) {
-                        let base: u64 = count * 32;
+                        let base: u64 = count * 4;
                         slots[base] = line_start;
-                        slots[base + 8] = eq - line_start;
-                        slots[base + 16] = eq + 1;
-                        slots[base + 24] = i - eq - 1;
+                        slots[base + 1] = eq - line_start;
+                        slots[base + 2] = eq + 1;
+                        slots[base + 3] = i - eq - 1;
                         count = count + 1;
                     }
                     line_start = i + 1;
@@ -41,11 +41,11 @@ fn main() -> u64 {
             let fields: vec<u64> = vec_new();
             let j: u64 = 0;
             while (j < count) {
-                let base: u64 = j * 32;
+                let base: u64 = j * 4;
                 fields.push(slots[base]);
-                fields.push(slots[base + 8]);
-                fields.push(slots[base + 16]);
-                fields.push(slots[base + 24]);
+                fields.push(slots[base + 1]);
+                fields.push(slots[base + 2]);
+                fields.push(slots[base + 3]);
                 j = j + 1;
             }
 

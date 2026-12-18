@@ -236,6 +236,7 @@ int main(int argc, char **argv)
     codegen_mips_set_little_endian(target->little_endian);
     codegen_ppc_set_little_endian(target->little_endian);
     analyzer_set_target(target->name, target->registers, target->register_count);
+    analyzer_set_slot_bytes((size_t)target_slot_bytes(target));
 
     output = output_option != NULL
         ? ess_strndup(output_option, strlen(output_option))

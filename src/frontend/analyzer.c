@@ -2,8 +2,10 @@
 
 #include "common.h"
 
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define MAX_SYMBOLS  128
@@ -20,6 +22,11 @@ typedef struct {
     int endian;                 /* resolved byte order (pointee for ptr) */
     int elem_width;             /* vec<T>: element bit width */
     int elem_type;              /* vec<T>: element type */
+    const StructDef *struct_def;/* struct value / pointee / array element */
+    size_t array_count;         /* fixed array length, 0 for scalar */
+    size_t type_size;           /* total byte size */
+    size_t block_slots;         /* frame slots occupied */
+    size_t elem_size;           /* element byte size for arrays/pointers */
     int moved;                  /* ownership transferred away */
     int line;
 } Symbol;
@@ -38,7 +45,7 @@ typedef struct {
 } Arena;
 
 typedef struct {
-    const Program *program;
+    Program *program;
     Symbol symbols[MAX_SYMBOLS];
     size_t symbol_count;
     size_t scope_starts[MAX_SCOPES];
@@ -90,6 +97,14 @@ static const char *const default_regs[] = {
 static const char *const *target_regs = default_regs;
 static size_t target_reg_count = sizeof(default_regs) / sizeof(default_regs[0]);
 static const char *target_name = "x86_64-linux";
+static size_t target_slot_size = 8;
+
+void analyzer_set_slot_bytes(size_t bytes)
+{
+    if (bytes > 0) {
+        target_slot_size = bytes;
+    }
+}
 
 void analyzer_set_target(const char *name, const char *const *registers,
                          size_t count)
@@ -241,6 +256,228 @@ static int width_bytes(int width)
     return 8;
 }
 
+static size_t slots_for_size(size_t size)
+{
+    size_t n = (size + target_slot_size - 1) / target_slot_size;
+    return n == 0 ? 1 : n;
+}
+
+static size_t align_up_size(size_t value, size_t alignment)
+{
+    if (alignment <= 1) {
+        return value;
+    }
+    return (value + alignment - 1) & ~(alignment - 1);
+}
+
+static size_t scalar_value_size(EssType type, int width)
+{
+    if (type == TYPE_PTR || type == TYPE_STR || type == TYPE_VEC) {
+        return 8;
+    }
+    return (size_t)width_bytes(width);
+}
+
+static size_t scalar_align(EssType type, int width)
+{
+    size_t size = scalar_value_size(type, width);
+    if (size > 8) {
+        size = 8;
+    }
+    return size > 0 ? size : 1;
+}
+
+/* Byte size of a type spelling accepted by sizeof(...). */
+static int scalar_type_size(const char *name, size_t *out)
+{
+    if (strcmp(name, "str") == 0) {
+        *out = 8;
+        return 1;
+    }
+    if (name[0] == 'u' && isdigit((unsigned char)name[1])) {
+        int width = atoi(name + 1);
+        if (width >= 1 && width <= 64) {
+            *out = (size_t)width_bytes(width);
+            return 1;
+        }
+        return 0;
+    }
+    if ((strncmp(name, "be_", 3) == 0 || strncmp(name, "le_", 3) == 0) &&
+        name[3] == 'u') {
+        int width = atoi(name + 4);
+        if (width >= 1 && width <= 64) {
+            *out = (size_t)width_bytes(width);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int layout_struct_def(Ctx *ctx, StructDef *def,
+                             char *err, size_t err_size);
+
+/* Resolves a parsed type into its object size, alignment, index element size,
+ * and named struct (element/pointee when one applies). */
+static int resolve_layout(Ctx *ctx, EssType type, const char *struct_name,
+                          size_t array_count, int width,
+                          const StructDef **out_struct, size_t *out_index_size,
+                          size_t *out_size, size_t *out_align,
+                          char *err, size_t err_size, int line)
+{
+    const StructDef *sd = NULL;
+    size_t value_size;
+    size_t align;
+    size_t index_size;
+
+    if (type == TYPE_STRUCT) {
+        StructDef *def = struct_name != NULL
+            ? ast_find_struct(ctx->program, struct_name) : NULL;
+        if (def == NULL) {
+            set_error(err, err_size, "line %d: unknown struct '%s'", line,
+                      struct_name != NULL ? struct_name : "?");
+            return 0;
+        }
+        if (!layout_struct_def(ctx, def, err, err_size)) {
+            return 0;
+        }
+        sd = def;
+        value_size = def->size;
+        align = def->align;
+        index_size = def->size;
+    } else if (type == TYPE_PTR) {
+        value_size = 8;
+        align = 8;
+        if (struct_name != NULL) {
+            StructDef *def = ast_find_struct(ctx->program, struct_name);
+            if (def == NULL) {
+                set_error(err, err_size, "line %d: unknown struct '%s'", line,
+                          struct_name);
+                return 0;
+            }
+            if (!layout_struct_def(ctx, def, err, err_size)) {
+                return 0;
+            }
+            sd = def;
+            index_size = def->size;
+        } else {
+            index_size = (size_t)width_bytes(width);
+        }
+    } else if (type == TYPE_STR || type == TYPE_VEC) {
+        value_size = 8;
+        align = 8;
+        index_size = 8;
+    } else {
+        value_size = scalar_value_size(type, width);
+        align = scalar_align(type, width);
+        index_size = value_size;
+    }
+
+    if (array_count > 0) {
+        if (value_size != 0 && array_count > (size_t)-1 / value_size) {
+            set_error(err, err_size, "line %d: array is too large", line);
+            return 0;
+        }
+        *out_size = value_size * array_count;
+        *out_index_size = value_size;
+    } else {
+        *out_size = value_size;
+        *out_index_size = index_size;
+    }
+    *out_struct = sd;
+    *out_align = align;
+    return 1;
+}
+
+static int layout_struct_def(Ctx *ctx, StructDef *def,
+                             char *err, size_t err_size)
+{
+    size_t offset = 0;
+    size_t max_align = 1;
+    size_t i;
+
+    if (def->state == 2) {
+        return 1;
+    }
+    if (def->state == 1) {
+        set_error(err, err_size, "recursive struct '%s' needs a pointer",
+                  def->name);
+        return 0;
+    }
+    def->state = 1;
+    for (i = 0; i < def->field_count; ++i) {
+        StructField *field = &def->fields[i];
+        const StructDef *field_struct = NULL;
+        size_t field_size;
+        size_t field_align;
+
+        if (field->type == TYPE_PTR && field->struct_name != NULL) {
+            StructDef *target = ast_find_struct(ctx->program, field->struct_name);
+            if (target == NULL) {
+                set_error(err, err_size, "unknown struct '%s'", field->struct_name);
+                return 0;
+            }
+            field_struct = target;
+            field_size = 8;
+            field_align = 8;
+            field->elem_size = 8; /* array of pointers: elements are pointers */
+        } else {
+            size_t index_size = 0;
+            if (!resolve_layout(ctx, field->type, field->struct_name,
+                                field->array_count, field->width,
+                                &field_struct, &index_size, &field_size,
+                                &field_align, err, err_size, 0)) {
+                return 0;
+            }
+            field->elem_size = index_size;
+        }
+        field->struct_def = field_struct;
+        field->align = field_align;
+        field->offset = align_up_size(offset, field_align);
+        field->size = field_size;
+        offset = field->offset + field_size;
+        if (field_align > max_align) {
+            max_align = field_align;
+        }
+    }
+    def->align = max_align;
+    def->size = align_up_size(offset, max_align);
+    if (def->size == 0) {
+        def->size = max_align;
+    }
+    def->state = 2;
+    return 1;
+}
+
+static size_t alloc_slots(Ctx *ctx, size_t count)
+{
+    size_t base;
+    if (count <= 1) {
+        return alloc_slot(ctx);
+    }
+    if (ctx->next_slot + count > MAX_SYMBOLS) {
+        ctx->limit_error = 1;
+        ctx->limit_message = "too many live stack slots";
+        return 0;
+    }
+    base = ctx->next_slot;
+    ctx->next_slot += count;
+    return base;
+}
+
+static StructField *find_struct_field(const StructDef *def, const char *name)
+{
+    size_t i;
+    if (def == NULL) {
+        return NULL;
+    }
+    for (i = 0; i < def->field_count; ++i) {
+        if (strcmp(def->fields[i].name, name) == 0) {
+            return &def->fields[i];
+        }
+    }
+    return NULL;
+}
+
 static void declare(Ctx *ctx, const char *name, EssType type, size_t slot,
                     long long arena_id, const char *reg_name, int width,
                     int endian, int line)
@@ -259,6 +496,11 @@ static void declare(Ctx *ctx, const char *name, EssType type, size_t slot,
     ctx->symbols[ctx->symbol_count].endian = endian;
     ctx->symbols[ctx->symbol_count].elem_width = 0;
     ctx->symbols[ctx->symbol_count].elem_type = TYPE_INVALID;
+    ctx->symbols[ctx->symbol_count].struct_def = NULL;
+    ctx->symbols[ctx->symbol_count].array_count = 0;
+    ctx->symbols[ctx->symbol_count].type_size = 8;
+    ctx->symbols[ctx->symbol_count].block_slots = 1;
+    ctx->symbols[ctx->symbol_count].elem_size = 1;
     ctx->symbols[ctx->symbol_count].moved = 0;
     ctx->symbols[ctx->symbol_count].line = line;
     ++ctx->symbol_count;
@@ -523,58 +765,116 @@ static int check_expr(Ctx *ctx, Expr *expr, char *err, size_t err_size)
         expr->slot = symbol->slot;
         expr->arena_id = symbol->arena_id;
         expr->type = symbol->type;
-        expr->elem_size = symbol->type == TYPE_PTR ? width_bytes(symbol->width) : 1;
+        expr->elem_size = (int)symbol->elem_size;
         expr->width = symbol->width;
         expr->endian = symbol->endian;
         expr->reg_name = symbol->reg_name;
+        expr->struct_def = symbol->struct_def;
+        expr->array_count = symbol->array_count;
+        expr->type_size = symbol->type_size;
+        expr->block_slots = symbol->block_slots;
         return 1;
 
     case EXPR_IDENT:
-    case EXPR_INDEX:
         if (!resolve(ctx, expr->name, expr->line, &symbol, err, err_size)) {
             return 0;
         }
         expr->slot = symbol->slot;
         expr->arena_id = symbol->arena_id;
         expr->type = symbol->type;
-        expr->elem_size = symbol->type == TYPE_PTR ? width_bytes(symbol->width) : 1;
+        expr->elem_size = (int)symbol->elem_size;
         expr->width = symbol->width;
         expr->endian = symbol->endian;
         expr->reg_name = symbol->reg_name;
+        expr->struct_def = symbol->struct_def;
+        expr->array_count = symbol->array_count;
+        expr->type_size = symbol->type_size;
+        expr->block_slots = symbol->block_slots;
         if (symbol->arena_id > 0 &&
             !ctx->arenas[(size_t)symbol->arena_id - 1].active) {
             set_error(err, err_size, "line %d: arena pointer '%s' out of scope",
                       expr->line, expr->name);
             return 0;
         }
-        if (expr->kind == EXPR_INDEX) {
-            if (symbol->type == TYPE_VEC) {
-                if (!check_high(ctx, expr->line, "vec<T>", err, err_size)) {
-                    return 0;
-                }
-                expr->base_is_vec = 1;
-                expr->elem_size = symbol->elem_width / 8;
-                expr->type = symbol->elem_type;
-                expr->width = symbol->elem_width;
-            }
-            return check_expr(ctx, expr->sub, err, err_size);
-        }
         return 1;
 
+    case EXPR_INDEX:
+        if (!resolve(ctx, expr->name, expr->line, &symbol, err, err_size)) {
+            return 0;
+        }
+        expr->slot = symbol->slot;
+        expr->arena_id = symbol->arena_id;
+        expr->reg_name = symbol->reg_name;
+        expr->block_slots = symbol->block_slots;
+        expr->base_is_array = symbol->array_count > 0;
+        expr->stride = symbol->elem_size;
+        expr->width = symbol->width;
+        expr->endian = symbol->endian;
+        if (symbol->arena_id > 0 &&
+            !ctx->arenas[(size_t)symbol->arena_id - 1].active) {
+            set_error(err, err_size, "line %d: arena pointer '%s' out of scope",
+                      expr->line, expr->name);
+            return 0;
+        }
+        if (symbol->type == TYPE_VEC) {
+            if (!check_high(ctx, expr->line, "vec<T>", err, err_size)) {
+                return 0;
+            }
+            expr->base_is_vec = 1;
+            expr->elem_size = symbol->elem_width / 8;
+            expr->stride = (size_t)expr->elem_size;
+            expr->type = symbol->elem_type;
+            expr->width = symbol->elem_width;
+            expr->type_size = (size_t)expr->elem_size;
+        } else {
+            expr->elem_size = (int)symbol->elem_size;
+            if (expr->elem_size <= 0) {
+                expr->elem_size = 1;
+            }
+            expr->struct_def = symbol->struct_def;
+            expr->type_size = symbol->elem_size;
+            if (symbol->array_count > 0) {
+                expr->type = symbol->type;
+                expr->array_count = 0;
+            } else {
+                expr->type = symbol->struct_def != NULL
+                    ? TYPE_STRUCT : symbol->type;
+            }
+        }
+        return check_expr(ctx, expr->sub, err, err_size);
+
     case EXPR_FIELD: {
-        /* base name, field name */
+        const StructDef *base_struct = NULL;
+        StructField *field;
+
         if (!resolve(ctx, expr->name, expr->line, &symbol, err, err_size)) {
             return 0;
         }
         expr->slot = symbol->slot;
         expr->reg_name = symbol->reg_name;
+        expr->block_slots = symbol->block_slots;
+        expr->base_is_ptr = symbol->type == TYPE_PTR;
+        expr->base_is_array = symbol->array_count > 0;
+        expr->elem_size = (int)symbol->elem_size;
+        expr->stride = symbol->elem_size;
         if (symbol->arena_id > 0 &&
             !ctx->arenas[(size_t)symbol->arena_id - 1].active) {
             set_error(err, err_size, "line %d: arena pointer '%s' out of scope",
                       expr->line, expr->name);
             return 0;
         }
-        if (symbol->type == TYPE_STR) {
+        if (expr->sub != NULL) {
+            if (!check_expr(ctx, expr->sub, err, err_size)) {
+                return 0;
+            }
+            base_struct = symbol->struct_def;
+            if (base_struct == NULL) {
+                set_error(err, err_size,
+                          "line %d: '%s[...]' has no struct element",
+                          expr->line, expr->name);
+                return 0;
+            }
+        } else if (symbol->type == TYPE_STR) {
             if (!check_high(ctx, expr->line, "str", err, err_size)) {
                 return 0;
             }
@@ -592,6 +892,9 @@ static int check_expr(Ctx *ctx, Expr *expr, char *err, size_t err_size)
                           expr->line, expr->field);
                 return 0;
             }
+            expr->field_is_meta = 1;
+            expr->type_size = 8;
+            return 1;
         } else if (symbol->type == TYPE_VEC) {
             if (!check_high(ctx, expr->line, "vec<T>", err, err_size)) {
                 return 0;
@@ -605,11 +908,71 @@ static int check_expr(Ctx *ctx, Expr *expr, char *err, size_t err_size)
                           expr->line, expr->field);
                 return 0;
             }
+            expr->field_is_meta = 1;
+            expr->type_size = 8;
+            return 1;
         } else {
+            base_struct = symbol->struct_def;
+        }
+        if (base_struct == NULL) {
             set_error(err, err_size, "line %d: '%s' has no field '.%s'",
                       expr->line, expr->name, expr->field);
             return 0;
         }
+        field = find_struct_field(base_struct, expr->field);
+        if (field == NULL) {
+            set_error(err, err_size, "line %d: struct '%s' has no field '%s'",
+                      expr->line, base_struct->name, expr->field);
+            return 0;
+        }
+        expr->field_offset = field->offset;
+        expr->type = field->type;
+        expr->width = field->width;
+        expr->endian = resolve_endian(ctx, field->endian);
+        expr->struct_def = field->struct_def;
+        expr->array_count = field->array_count;
+        expr->type_size = field->size;
+        expr->elem_size = (int)field->elem_size;
+        if (expr->elem_size == 0) {
+            expr->elem_size = (int)field->size;
+        }
+        return 1;
+    }
+
+    case EXPR_SIZEOF: {
+        if (expr->name != NULL) {
+            StructDef *def = ast_find_struct(ctx->program, expr->name);
+            if (def != NULL) {
+                if (!layout_struct_def(ctx, def, err, err_size)) {
+                    return 0;
+                }
+                expr->type_size = def->size;
+            } else {
+                size_t scalar = 0;
+                Symbol *sym;
+                if (scalar_type_size(expr->name, &scalar)) {
+                    expr->type_size = scalar;
+                } else if (resolve(ctx, expr->name, expr->line, &sym,
+                                   err, err_size)) {
+                    expr->type_size = sym->type_size > 0
+                        ? sym->type_size : (size_t)width_bytes(sym->width);
+                } else {
+                    return 0;
+                }
+            }
+        } else {
+            if (!check_expr(ctx, expr->sub, err, err_size)) {
+                return 0;
+            }
+            expr->type_size = expr->sub->type_size != 0
+                ? expr->sub->type_size
+                : (expr->sub->elem_size > 0
+                   ? (size_t)expr->sub->elem_size : 8);
+        }
+        expr->type = TYPE_U64;
+        expr->width = 64;
+        expr->endian = ENDIAN_DEFAULT;
+        expr->elem_size = 0;   /* a constant, not a memory access */
         return 1;
     }
 
@@ -711,33 +1074,64 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
             return 0;
         }
         switch (stmt->kind) {
-        case STMT_LET:
-            if (stmt->type == TYPE_STR) {
-                if (!check_high(ctx, stmt->line, "str", err, err_size)) {
-                    return 0;
-                }
-                if (!check_str_expr(ctx, &stmt->value, err, err_size)) {
-                    return 0;
-                }
-            } else if (stmt->type == TYPE_VEC) {
-                if (!check_high(ctx, stmt->line, "vec<T>", err, err_size)) {
-                    return 0;
-                }
-                if (!check_expr(ctx, &stmt->value, err, err_size)) {
-                    return 0;
-                }
-            } else if (!check_expr(ctx, &stmt->value, err, err_size)) {
+        case STMT_LET: {
+            const StructDef *sd = NULL;
+            size_t index_size = 1;
+            size_t type_size = 8;
+            size_t align = 1;
+            size_t block_slots;
+
+            if (!resolve_layout(ctx, stmt->type, stmt->type_name,
+                                stmt->array_count, stmt->width,
+                                &sd, &index_size, &type_size, &align,
+                                err, err_size, stmt->line)) {
                 return 0;
             }
+            stmt->struct_def = sd;
+            stmt->type_size = type_size;
+            stmt->elem_size = (int)index_size;
+            block_slots = slots_for_size(type_size);
+            stmt->block_slots = block_slots;
+
+            if (stmt->initialized) {
+                if (stmt->array_count > 0 || stmt->type == TYPE_STRUCT) {
+                    set_error(err, err_size,
+                              "line %d: aggregate initializers are not supported",
+                              stmt->line);
+                    return 0;
+                }
+                if (stmt->type == TYPE_STR) {
+                    if (!check_high(ctx, stmt->line, "str", err, err_size)) {
+                        return 0;
+                    }
+                    if (!check_str_expr(ctx, &stmt->value, err, err_size)) {
+                        return 0;
+                    }
+                } else if (stmt->type == TYPE_VEC) {
+                    if (!check_high(ctx, stmt->line, "vec<T>", err, err_size)) {
+                        return 0;
+                    }
+                    if (!check_expr(ctx, &stmt->value, err, err_size)) {
+                        return 0;
+                    }
+                } else if (!check_expr(ctx, &stmt->value, err, err_size)) {
+                    return 0;
+                }
+            }
             stmt->endian = resolve_endian(ctx, stmt->endian);
-            stmt->slot = alloc_slot(ctx);
+            stmt->slot = alloc_slots(ctx, block_slots);
             declare(ctx, stmt->name, stmt->type, stmt->slot,
-                    expr_owner(&stmt->value), NULL, stmt->width, stmt->endian,
-                    stmt->line);
+                    stmt->initialized ? expr_owner(&stmt->value) : -1,
+                    NULL, stmt->width, stmt->endian, stmt->line);
             if (ctx->symbol_count > 0) {
                 Symbol *symbol = &ctx->symbols[ctx->symbol_count - 1];
                 symbol->elem_width = stmt->elem_width;
                 symbol->elem_type = stmt->elem_type;
+                symbol->struct_def = sd;
+                symbol->array_count = stmt->array_count;
+                symbol->type_size = type_size;
+                symbol->block_slots = block_slots;
+                symbol->elem_size = index_size;
             }
             if (stmt->type == TYPE_VEC) {
                 stmt->elem_size = stmt->elem_width / 8;
@@ -747,8 +1141,20 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
                 }
             }
             break;
+        }
 
-        case STMT_REG:
+        case STMT_REG: {
+            const StructDef *sd = NULL;
+            size_t index_size = 1;
+            size_t type_size = 8;
+            size_t align = 1;
+
+            if (!resolve_layout(ctx, stmt->type, stmt->type_name,
+                                stmt->array_count, stmt->width,
+                                &sd, &index_size, &type_size, &align,
+                                err, err_size, stmt->line)) {
+                return 0;
+            }
             if (stmt->type == TYPE_STR || stmt->type == TYPE_VEC) {
                 if (ctx->mode != MODE_HIGH) {
                     set_error(err, err_size,
@@ -759,6 +1165,11 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
                               "line %d: high-level type cannot bind a CPU register",
                               stmt->line);
                 }
+                return 0;
+            }
+            if (sd != NULL || stmt->array_count > 0 || type_size > 8) {
+                set_error(err, err_size,
+                          "line %d: a register binding must be a scalar", stmt->line);
                 return 0;
             }
             if (!is_register(stmt->reg_name)) {
@@ -775,6 +1186,7 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
                     expr_owner(&stmt->value), stmt->reg_name, stmt->width,
                     stmt->endian, stmt->line);
             break;
+        }
 
         case STMT_ASSIGN: {
             Symbol *lhs;
@@ -785,6 +1197,51 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
                 !ctx->arenas[(size_t)lhs->arena_id - 1].active) {
                 set_error(err, err_size, "line %d: arena pointer '%s' out of scope",
                           stmt->line, stmt->name);
+                return 0;
+            }
+            stmt->slot = lhs->slot;
+            stmt->reg_name = lhs->reg_name != NULL
+                ? ess_strndup(lhs->reg_name, strlen(lhs->reg_name)) : NULL;
+            stmt->block_slots = lhs->block_slots;
+            stmt->base_is_ptr = lhs->type == TYPE_PTR;
+            stmt->base_is_array = lhs->array_count > 0;
+
+            if (stmt->field != NULL) {
+                StructField *field;
+                if (lhs->struct_def == NULL) {
+                    set_error(err, err_size,
+                              "line %d: '%s' has no struct field '%s'",
+                              stmt->line, stmt->name, stmt->field);
+                    return 0;
+                }
+                field = find_struct_field(lhs->struct_def, stmt->field);
+                if (field == NULL) {
+                    set_error(err, err_size,
+                              "line %d: struct '%s' has no field '%s'",
+                              stmt->line, lhs->struct_def->name, stmt->field);
+                    return 0;
+                }
+                stmt->field_offset = field->offset;
+                stmt->type = field->type;
+                stmt->width = field->width;
+                stmt->endian = resolve_endian(ctx, field->endian);
+                stmt->struct_def = field->struct_def;
+                stmt->type_size = field->size;
+                stmt->array_count = field->array_count;
+                stmt->elem_size = (int)field->elem_size;
+                if (stmt->elem_size == 0) {
+                    stmt->elem_size = (int)field->size;
+                }
+                if (!check_expr(ctx, &stmt->value, err, err_size)) {
+                    return 0;
+                }
+                break;
+            }
+
+            if (lhs->array_count > 0 || lhs->struct_def != NULL) {
+                set_error(err, err_size,
+                          "line %d: assign a field or element, not a whole aggregate",
+                          stmt->line);
                 return 0;
             }
             if (lhs->type == TYPE_STR) {
@@ -804,12 +1261,13 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
             } else if (!check_expr(ctx, &stmt->value, err, err_size)) {
                 return 0;
             }
-            stmt->slot = lhs->slot;
             stmt->type = lhs->type;
             stmt->width = lhs->width;
             stmt->endian = lhs->endian;
-            stmt->reg_name = lhs->reg_name != NULL
-                ? ess_strndup(lhs->reg_name, strlen(lhs->reg_name)) : NULL;
+            stmt->struct_def = lhs->struct_def;
+            stmt->type_size = lhs->type_size;
+            stmt->array_count = lhs->array_count;
+            stmt->elem_size = (int)lhs->elem_size;
             break;
         }
 
@@ -927,18 +1385,64 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
             stmt->slot = base->slot;
             stmt->reg_name = base->reg_name != NULL
                 ? ess_strndup(base->reg_name, strlen(base->reg_name)) : NULL;
-            stmt->elem_size = base->type == TYPE_PTR ? width_bytes(base->width) : 1;
-            stmt->endian = base->type == TYPE_PTR
-                ? base->endian : ENDIAN_DEFAULT;
+            stmt->block_slots = base->block_slots;
+            stmt->base_is_array = base->array_count > 0;
+            stmt->stride = base->elem_size;
             if (base->type == TYPE_VEC) {
                 if (!check_high(ctx, stmt->line, "vec<T>", err, err_size)) {
                     return 0;
                 }
                 stmt->elem_size = base->elem_width / 8;
+                stmt->stride = (size_t)stmt->elem_size;
                 stmt->base_is_vec = 1;
+                stmt->type = base->elem_type;
+                stmt->width = base->elem_width;
+                stmt->endian = ENDIAN_DEFAULT;
+                stmt->type_size = (size_t)stmt->elem_size;
+            } else {
+                stmt->elem_size = (int)base->elem_size;
+                if (stmt->elem_size <= 0) {
+                    stmt->elem_size = 1;
+                }
+                stmt->endian = base->endian;
+                stmt->struct_def = base->struct_def;
+                stmt->type_size = base->elem_size;
+                stmt->type = base->array_count > 0
+                    ? base->type
+                    : (base->struct_def != NULL ? TYPE_STRUCT : base->type);
+                stmt->width = base->width;
             }
-            if (!check_expr(ctx, &stmt->index, err, err_size) ||
-                !check_expr(ctx, &stmt->value, err, err_size)) {
+            if (!check_expr(ctx, &stmt->index, err, err_size)) {
+                return 0;
+            }
+            if (stmt->field != NULL) {
+                StructField *field;
+                if (stmt->struct_def == NULL) {
+                    set_error(err, err_size,
+                              "line %d: '%s[...]' has no struct field '%s'",
+                              stmt->line, stmt->name, stmt->field);
+                    return 0;
+                }
+                field = find_struct_field(stmt->struct_def, stmt->field);
+                if (field == NULL) {
+                    set_error(err, err_size,
+                              "line %d: struct '%s' has no field '%s'",
+                              stmt->line, stmt->struct_def->name, stmt->field);
+                    return 0;
+                }
+                stmt->field_offset = field->offset;
+                stmt->type = field->type;
+                stmt->width = field->width;
+                stmt->endian = resolve_endian(ctx, field->endian);
+                stmt->struct_def = field->struct_def;
+                stmt->type_size = field->size;
+                stmt->array_count = field->array_count;
+                stmt->elem_size = (int)field->elem_size;
+                if (stmt->elem_size == 0) {
+                    stmt->elem_size = (int)field->size;
+                }
+            }
+            if (!check_expr(ctx, &stmt->value, err, err_size)) {
                 return 0;
             }
             /* An explicit @endian bitstruct defines the on-wire byte order of
@@ -1063,7 +1567,7 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
                           err, err_size);
 }
 
-static int analyze_function(const Program *program, Function *function,
+static int analyze_function(Program *program, Function *function,
                             char *err, size_t err_size)
 {
     Ctx ctx;
@@ -1079,10 +1583,38 @@ static int analyze_function(const Program *program, Function *function,
     start = enter_scope(&ctx);
     for (i = 0; i < function->param_count; ++i) {
         Param *param = &function->params[i];
-        int endian = resolve_endian(&ctx, param->endian);
-        size_t slot = alloc_slot(&ctx);
+        const StructDef *sd = NULL;
+        size_t index_size = 1;
+        size_t type_size = 8;
+        size_t align = 1;
+        int endian;
+        size_t slot;
+
+        if (!resolve_layout(&ctx, param->type, param->struct_name,
+                            param->array_count, param->width,
+                            &sd, &index_size, &type_size, &align,
+                            err, err_size, function->line)) {
+            leave_scope(&ctx, start, 0);
+            return 0;
+        }
+        if (param->type == TYPE_STRUCT || param->array_count > 0) {
+            set_error(err, err_size,
+                      "line %d: aggregate parameters must be passed by pointer",
+                      function->line);
+            leave_scope(&ctx, start, 0);
+            return 0;
+        }
+        endian = resolve_endian(&ctx, param->endian);
+        slot = alloc_slots(&ctx, 1);
         declare(&ctx, param->name, param->type, slot, -1, NULL,
                 param->width, endian, function->line);
+        if (ctx.symbol_count > 0) {
+            Symbol *symbol = &ctx.symbols[ctx.symbol_count - 1];
+            symbol->struct_def = sd;
+            symbol->type_size = type_size;
+            symbol->block_slots = 1;
+            symbol->elem_size = index_size;
+        }
     }
     if (!analyze_block(&ctx, function->body, function->body_count,
                        &function->stack_bytes, 0, err, err_size)) {
@@ -1097,7 +1629,7 @@ static int analyze_function(const Program *program, Function *function,
     return 1;
 }
 
-int analyzer_analyze(const Program *program, char *err, size_t err_size)
+int analyzer_analyze(Program *program, char *err, size_t err_size)
 {
     const Function *main_fn = NULL;
     size_t i;
@@ -1114,6 +1646,12 @@ int analyzer_analyze(const Program *program, char *err, size_t err_size)
             set_error(err, err_size,
                       "line %d: high-level construct '%s' forbidden in @low mode",
                       fn->line, fn->return_type == TYPE_STR ? "str" : "vec<T>");
+            return 0;
+        }
+        if (fn->return_type == TYPE_STRUCT || fn->return_array_count > 0) {
+            set_error(err, err_size,
+                      "line %d: returning a struct or array by value is not supported",
+                      fn->line);
             return 0;
         }
         for (j = 0; j < i; ++j) {

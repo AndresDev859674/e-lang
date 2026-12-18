@@ -1,0 +1,100 @@
+// In-memory structs, sizeof, fixed-size arrays, and scaled indexing.
+//
+// Vec2 is a real memory layout: two u64 fields at offsets 0 and 8.
+// Arrays are contiguous blocks; arr[i] scales by the element size and
+// struct elements can be addressed with pts[i].field.
+
+struct Vec2 {
+    x: u64,
+    y: u64,
+}
+
+fn sum_vec(p: ptr<Vec2>) -> u64 {
+    ret p.x + p.y;
+}
+
+fn sum_array(a: ptr<u64>, n: u64) -> u64 {
+    let total: u64 = 0;
+    let i: u64 = 0;
+    while (i < n) {
+        total = total + a[i];
+        i = i + 1;
+    }
+    ret total;
+}
+
+fn sum_bytes(p: ptr<u8>, n: u64) -> u64 {
+    let total: u64 = 0;
+    let i: u64 = 0;
+    while (i < n) {
+        total = total + p[i];
+        i = i + 1;
+    }
+    ret total;
+}
+
+fn print_num(v: u64, buf: ptr<u8>) -> u64 {
+    let pos: u64 = 32;
+    if (v == 0) {
+        pos = pos - 1;
+        buf[pos] = 48;
+    }
+    while (v != 0) {
+        pos = pos - 1;
+        buf[pos] = 48 + (v % 10);
+        v = v / 10;
+    }
+    sys_write(1, buf + pos, 32 - pos);
+    sys_write(1, " ", 1);
+    ret 0;
+}
+
+fn main() -> u64 {
+    // Multi-field struct local.
+    let v: Vec2;
+    v.x = 10;
+    v.y = 20;
+
+    // Fixed arrays of scalars.
+    let arr: u64[4];
+    arr[0] = 1;
+    arr[1] = 2;
+    arr[2] = 42;
+    arr[3] = 4;
+
+    let bytes: u8[4];
+    bytes[0] = 69;   // 'E'
+    bytes[1] = 47;   // '/'
+    bytes[2] = 47;   // '/'
+    bytes[3] = 10;   // '\n'
+
+    // Array of structs with scaled element access.
+    let pts: Vec2[2];
+    pts[0].x = 7;
+    pts[1].x = 99;
+    pts[1].y = 1;
+
+    let sz: u64 = sizeof(Vec2);
+    let szu: u64 = sizeof(u64);
+
+    arena 256 {
+        // Arena-allocated struct pointer.
+        let p: ptr<Vec2> = alloc(sizeof(Vec2));
+        p.x = 3;
+        p.y = 4;
+
+        let buf: ptr<u8> = alloc(32);
+        print_num(v.x + v.y, buf);         // 30
+        print_num(arr[2], buf);           // 42
+        print_num(sum_array(arr, 4), buf);// 49
+        print_num(pts[1].x, buf);         // 99
+        print_num(sum_vec(p), buf);       // 7
+        print_num(sz, buf);               // 16
+        print_num(szu, buf);              // 8
+        print_num(sizeof(pts), buf);      // 32
+        print_num(sum_bytes(bytes, 4), buf); // 173
+        sys_write(1, "\n", 1);
+    }
+    sys_write(1, bytes, 4);
+    ret 0;
+}

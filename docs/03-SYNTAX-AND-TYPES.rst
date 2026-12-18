@@ -15,20 +15,22 @@ A ``.ess`` file is a sequence of function definitions and bitstruct definitions:
 
 .. code-block:: ebnf
 
-   program     = { function | bitstruct } ;
+   program     = { function | bitstruct | struct } ;
    function    = "fn" IDENT "(" [ param { "," param } ] ")"
                  [ "->" type ] "{" { statement } "}" ;
    param       = IDENT ":" type ;
+   struct      = "struct" IDENT "{" { field } "}" ;
    bitstruct   = [ "@endian" "(" ( "big" | "little" ) ")" ]
                  "bitstruct" IDENT "{" { field } "}" ;
-   field       = IDENT ":" type ";" | "pad" ":" INTEGER ";" ;
+   field       = IDENT ":" type [ "[" INTEGER "]" ] [ "," | ";" ] |
+                 "pad" ":" INTEGER ";" ;
 
 - At least one function must exist, and it must be named ``main``.
 - Function names must be unique.
 - Parameters are ``name: type`` pairs, separated by commas. They are ordinary locals inside the function and may be reassigned.
 - ``-> type`` is optional. A function without it is a procedure; it still returns ``u64`` ``0`` when it falls off the end.
 - Every function is emitted, and any function can be called from E// source, including recursively. ``main`` is the one invoked by the generated ``_start``.
-- There are no global variables, imports, modules, or type declarations other than ``bitstruct``.
+- There are no global variables, imports, or modules. ``bitstruct`` and ``struct`` are the only type declarations.
 
 Minimal program:
 
@@ -205,19 +207,19 @@ Pointer types
    let r: ptr<be_u32> = 0x4000;
 
 - ``ptr<T>`` stores an address in a 64-bit slot.
-- ``T`` must resolve to ``u8``, ``u16``, ``u32``, or ``u64`` (a width of 8, 16, 32, or 64).
-- The pointer's element size is ``width / 8`` bytes.
+- ``T`` may be ``u8``, ``u16``, ``u32``, ``u64``, or a declared ``struct``.
+- The pointer's element size is the target width in bytes, or the struct's byte size.
 - The pointer's byte order comes from ``T`` (``be_u16``, ``le_u32``, or default).
 - ``ptr<bin<8>>`` and ``ptr<u4>`` are rejected: the target must be exactly 8/16/32/64 bits.
 
-**Native indexing is byte-addressed.** For ``let p: ptr<u32> = base;``, the x86-64 backend loads/stores at ``base + i``, not ``base + i * 4``. The element size selects the load/store width (4 bytes), not the address stride. This is a deliberate low-level choice and a common source of surprise; see `§11 <11-current-limitations_>`_. The bytecode VM currently differs: it scales the index by the element size, so ``p[1]`` is ``base + 4`` there. Keep typed indexing simple or use byte pointers if a program must behave identically on both backends.
+**Indexing is element-scaled.** For ``let p: ptr<u32> = base;``, ``p[i]`` addresses ``base + i * 4`` and loads/stores four bytes. Struct pointers use the struct's byte size as the stride, so ``p[i].field`` walks an array of structs. The bytecode VM uses the same element scaling.
 
 .. code-block:: text
 
    arena 64 {
        let mem: ptr<u8> = alloc(16);
        let w: ptr<u32> = mem;
-       w[1] = 0x11223344;   // writes at mem + 1, four bytes wide
+       w[1] = 0x11223344;   // writes at mem + 4, four bytes wide
    }
 
 .. _explicit-byte-order-types:
@@ -285,6 +287,42 @@ Bitstructs
        ret 0;
    }
 
+Structs and fixed arrays
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: text
+
+   struct Vec2 {
+       x: u64,
+       y: u64,
+   }
+
+   fn main() -> u64 {
+       let v: Vec2;                 // zero-filled local struct
+       v.x = 10;
+       v.y = 20;
+
+       let arr: u64[4];             // fixed array, zero-filled
+       arr[2] = 42;
+
+       let pts: Vec2[2];
+       pts[1].x = 99;
+
+       arena 64 {
+           let p: ptr<Vec2> = alloc(sizeof(Vec2));
+           p.y = v.x + 5;
+       }
+       ret 0;
+   }
+
+- ``struct`` fields are laid out in declaration order with natural alignment (1, 2, 4, or 8 bytes), padding between fields as needed, and a total size rounded up to the struct's alignment.
+- ``sizeof(Vec2)``, ``sizeof(u64)``, and ``sizeof(expression)`` yield the byte size of a type or value.
+- A local struct or array occupies a contiguous block of stack slots; it is zero-filled when declared without an initializer.
+- Field access is ``value.field`` for a local struct and ``pointer.field`` for a ``ptr<Struct>`` (the pointer is dereferenced automatically).
+- ``T[N]`` declares an array of ``N`` elements. ``arr[i]`` and ``ptr[i]`` are element-scaled, and ``pts[i].field`` combines both.
+- An array identifier decays to the address of its first element when passed to a function expecting ``ptr<T>``.
+- Aggregate initializers, whole-struct assignment, and struct return-by-value are not supported; assign fields or elements individually. The bytecode backend rejects struct and array values.
+
 .. _5-variables-and-registers:
 
 5. Variables and registers
@@ -298,9 +336,11 @@ Bitstructs
 .. code-block:: text
 
    let name: type = expression;
+   let aggregate: StructType;      // zero-filled
+   let array: T[N];                // zero-filled
 
-- The initializer is mandatory.
-- The declared type is recorded and used for endianness and pointer behavior; it is not a strict type checker.
+- The initializer is mandatory for scalar locals. Struct and array locals may omit it and are zero-filled.
+- The declared type is recorded and used for endianness, pointer, field, and element behavior; it is not a strict type checker.
 - Re-declaring the same name in an inner scope shadows the outer name.
 - Re-declaring the same name in the same scope is allowed by the parser/analyzer; the later declaration wins for subsequent lookups.
 
@@ -334,8 +374,10 @@ Assignment
 .. code-block:: text
 
    name = expression;
+   name.field = expression;
+   name[index].field = expression;
 
-The target must already be declared. Register-bound targets are written directly.
+The target must already be declared. Register-bound targets are written directly. Field stores write the field's natural width at its layout offset.
 
 .. _indexed-store:
 
@@ -346,7 +388,7 @@ Indexed store
 
    name[index] = expression;
 
-``name`` must be a declared pointer or integer variable. In the native backend the address is ``name + index`` (byte offset); in the bytecode VM it is ``name + index * element_size`` (element-scaled). See `§4 <4-types_>`_ for the full distinction. The store width is the pointer's element size (1, 2, 4, or 8 bytes), or 1 byte for a non-pointer base. Byte order follows the pointer type. If the value is a **directly stored** ``bitpack(...)`` whose bitstruct has an explicit ``@endian``, that annotation overrides the pointer's order for that store. Storing the packed value through an intermediate ``let`` discards the annotation, because the intermediate variable is an ordinary ``u64``.
+``name`` must be a declared pointer, array, or integer variable. The address is ``name + index * element_size`` for pointers and arrays (element-scaled), where the element size is 1, 2, 4, 8, or the struct's byte size. A non-pointer integer base keeps a one-byte element. The store width is the element size, or the field width for ``name[index].field``. Byte order follows the pointer or field type. If the value is a **directly stored** ``bitpack(...)`` whose bitstruct has an explicit ``@endian``, that annotation overrides the pointer's order for that store. Storing the packed value through an intermediate ``let`` discards the annotation, because the intermediate variable is an ordinary ``u64``.
 
 .. _blocks:
 
@@ -500,7 +542,11 @@ Primary expressions
    "text"
    name
    name[index]
+   name.field
+   name[index].field
    name(arguments)
+   sizeof(type)
+   sizeof(expression)
    move name
    alloc(1024)
    bitpack(Flags, 0b1010, 0b11)
@@ -675,17 +721,16 @@ The bytes written are ``BE EF 2A 00`` on a little-endian host: the big-endian bi
 
 These are real behaviours of the current compiler, not bugs in the documentation:
 
-1. **No general structs or arrays.** ``bitstruct`` packs bits into one integer; it is not a memory layout with fields.
-2. **Native pointer indexing is a byte offset; VM indexing is element-scaled.** In native code, ``ptr<u32> p; p[1]`` is ``base + 1``. The bytecode VM computes ``base + 1 * 4``. Element size controls access width in both; only the native backend uses a byte stride.
-3. **No ``&&`` or ``||``.** Use nested ``if`` or bitwise operators with 0/1 values.
-4. **Signed comparisons, unsigned division.** Comparisons use ``setl``/``setg``; division/modulo use ``div`` (unsigned).
-5. **No casts.** Type names guide width/endian only; values are not converted.
-6. **No character literals, floats, or strings as first-class values.** A string is the address of its bytes.
-7. **No ``break``/``continue``/``for``.**
-8. **No ``else if``.** Use a nested block.
-9. **No module system or globals.**
-10. **Register bindings are physical and unsafe.** The backend does not preserve bound registers across helper calls. Prefer callee-saved registers (``rbx``, ``r12``–``r15``) for values that must survive syscalls.
-11. **Bytecode backend is a subset.** It supports unary operators and straight-line user-function calls, but no ``if``/``while``, so recursive calls cannot terminate there. See `11-EVM-BYTECODE.md <11-EVM-BYTECODE.rst>`_.
+1. **No ``&&`` or ``||``.** Use nested ``if`` or bitwise operators with 0/1 values.
+2. **Signed comparisons, unsigned division.** Comparisons use ``setl``/``setg``; division/modulo use ``div`` (unsigned).
+3. **No casts.** Type names guide width/endian only; values are not converted.
+4. **No character literals, floats, or strings as first-class values.** A string is the address of its bytes.
+5. **No ``break``/``continue``/``for``.**
+6. **No ``else if``.** Use a nested block.
+7. **No module system or globals.**
+8. **Register bindings are physical and unsafe.** The backend does not preserve bound registers across helper calls. Prefer callee-saved registers (``rbx``, ``r12``–``r15``) for values that must survive syscalls.
+9. **Aggregate operations are field/element based.** There are no aggregate initializers, whole-struct assignment, or struct return-by-value; use fields and elements.
+10. **Bytecode backend is a subset.** It supports unary operators, ``sizeof``, and straight-line user-function calls, but no ``if``/``while``, so recursive calls cannot terminate there, and struct/array values are rejected. See `11-EVM-BYTECODE.md <11-EVM-BYTECODE.rst>`_.
 
 .. _12-next:
 
