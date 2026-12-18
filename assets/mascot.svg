@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 255" width="400" height="255" shape-rendering="geometricPrecision">
+    <polygon points="88,236 168,232 292,232 358,236 312,244 138,244" fill="#18181B" opacity="0.14" />
+
+    <polygon points="126,144 96,128 88,154 126,162" fill="#FF6B5B" />
+    <polygon points="96,128 68,108 58,134 88,154" fill="#E55849" />
+    <polygon points="68,108 52,78 36,96 58,134" fill="#FF8577" />
+    <polygon points="52,78 52,46 32,60 36,96" fill="#FF6B5B" />
+    <polygon points="52,46 72,26 52,30 32,60" fill="#FF8577" />
+    <polygon points="72,26 100,28 88,42 52,30" fill="#E55849" />
+    <polygon points="100,28 114,44 96,48 88,42" fill="#C84638" />
+
+    <polygon points="126,144 88,154 126,162" fill="#C84638" />
+    <polygon points="96,128 58,134 88,154" fill="#A33529" />
+    <polygon points="68,108 36,96 58,134" fill="#C84638" />
+    <polygon points="52,78 32,60 36,96" fill="#A33529" />
+    <polygon points="52,46 52,30 32,60" fill="#C84638" />
+
+    <polygon points="86,121 75,113 66,139 77,146" fill="#4A1610" />
+    <polygon points="60,92 52,78 36,96 45,112" fill="#4A1610" />
+    <polygon points="52,62 52,46 32,60 34,78" fill="#4A1610" />
+    <polygon points="72,26 86,27 78,39 64,34" fill="#4A1610" />
+
+    <polygon points="146,162 164,170 134,192 122,184" fill="#A33529" />
+    <polygon points="122,184 134,192 114,216 106,212" fill="#732219" />
+    <polygon points="106,212 114,216 96,226 92,222" fill="#732219" />
+    <g fill="#4A1610">
+        <polygon points="94,221 91,224 84,225" />
+        <polygon points="96,224 93,227 86,229" />
+    </g>
+
+    <polygon points="272,146 260,158 292,180 302,170" fill="#A33529" />
+    <polygon points="292,180 302,170 330,184 326,192" fill="#732219" />
+    <polygon points="326,192 330,184 346,192 342,196" fill="#732219" />
+    <g fill="#4A1610">
+        <polygon points="344,191 342,194 353,194" />
+        <polygon points="342,195 340,197 351,198" />
+    </g>
+
+    <polygon points="120,144 162,126 218,114 268,104 298,118 288,158 242,164 184,164 124,166" fill="#FF6B5B" />
+    <polygon points="120,144 162,126 164,148 122,154" fill="#FF8577" />
+    <polygon points="162,126 218,114 216,144 164,148" fill="#FF6B5B" />
+    <polygon points="218,114 268,104 264,140 216,144" fill="#FF8577" />
+    <polygon points="268,104 298,118 288,146 264,140" fill="#FF6B5B" />
+
+    <polygon points="122,154 164,148 184,164 124,166" fill="#E55849" />
+    <polygon points="164,148 216,144 242,164 184,164" fill="#C84638" />
+    <polygon points="216,144 264,140 288,158 242,164" fill="#A33529" />
+
+    <polygon points="178,122 190,120 186,146 174,148" fill="#A33529" />
+    <polygon points="204,117 216,116 212,143 200,144" fill="#A33529" />
+
+    <polygon points="124,148 158,156 134,186 118,176" fill="#FF8577" />
+    <polygon points="158,156 172,164 150,192 134,186" fill="#E55849" />
+    <polygon points="118,176 134,186 122,216 112,212" fill="#FF6B5B" />
+    <polygon points="134,186 150,192 130,222 122,216" fill="#C84638" />
+    <polygon points="112,212 122,216 105,235 98,231" fill="#FF8577" />
+    <polygon points="122,216 130,222 112,239 105,235" fill="#E55849" />
+
+    <polygon points="117,182 132,188 147,196 144,201 130,194 115,188" fill="#A33529" />
+    <polygon points="114,196 128,202 141,208 138,213 126,207 113,202" fill="#A33529" />
+
+    <g fill="#4A1610">
+        <polygon points="99,231 103,234 92,238" />
+        <polygon points="104,234 108,237 97,242" />
+        <polygon points="108,237 112,239 103,245" />
+    </g>
+
+    <polygon points="256,136 284,144 294,166 274,160" fill="#FF8577" />
+    <polygon points="256,136 274,160 262,154" fill="#E55849" />
+    <polygon points="274,160 294,166 320,184 306,188" fill="#FF6B5B" />
+    <polygon points="294,166 320,184 312,174" fill="#FF8577" />
+    <polygon points="306,188 320,184 343,195 336,201" fill="#FF8577" />
+    <polygon points="320,184 343,195 332,188" fill="#E55849" />
+
+    <polygon points="298,169 304,173 295,179 289,174" fill="#A33529" />
+    <polygon points="310,177 316,181 307,187 301,183" fill="#A33529" />
+
+    <g fill="#4A1610">
+        <polygon points="342,194 340,197 353,198" />
+        <polygon points="340,197 338,199 351,202" />
+        <polygon points="338,199 336,201 348,206" />
+    </g>
+
+    <g transform="translate(242, 48) scale(0.54)">
+        <polygon points="94,104 82,42 146,74" fill="#A33529" />
+        <polygon points="98,98 92,56 134,76" fill="#4A1610" />
+
+        <polygon points="146,74 206,78 248,112 276,144 252,174 202,196 134,196 86,158 94,104" fill="#FF6B5B" />
+        <polygon points="146,74 206,78 184,114 132,110" fill="#FF8577" />
+        <polygon points="206,78 248,112 224,132 184,114" fill="#FF6B5B" />
+        <polygon points="94,104 146,74 132,110 86,158" fill="#E55849" />
+        <polygon points="132,110 184,114 176,156 124,152" fill="#FF6B5B" />
+        <polygon points="184,114 224,132 214,158 176,156" fill="#E55849" />
+        <polygon points="224,132 248,112 276,144 246,152" fill="#FF8577" />
+
+        <polygon points="86,158 124,152 134,196" fill="#C84638" />
+        <polygon points="124,152 176,156 172,196 134,196" fill="#C84638" />
+        <polygon points="176,156 214,158 202,196 172,196" fill="#A33529" />
+        <polygon points="214,158 246,152 252,174 202,196" fill="#C84638" />
+
+        <polygon points="138,94 114,48 174,80" fill="#C84638" />
+        <polygon points="142,88 126,60 164,80" fill="#4A1610" />
+
+        <polygon points="166,76 174,76 168,104" fill="#4A1610" />
+        <polygon points="184,77 192,78 184,105" fill="#4A1610" />
+
+        <polygon points="138,142 186,154 182,162 134,150" fill="#4A1610" />
+        <polygon points="132,158 180,170 176,178 128,166" fill="#4A1610" />
+
+        <polygon points="196,118 232,126 218,136 198,130" fill="#4A1610" />
+        <polygon points="204,123 222,127 216,132 204,129" fill="#FFFFFF" />
+
+        <polygon points="264,136 276,144 266,152" fill="#4A1610" />
+    </g>
+</svg>
