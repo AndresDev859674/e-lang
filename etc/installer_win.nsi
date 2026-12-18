@@ -7,6 +7,7 @@
 ; optionally adds the directory to the user PATH, and registers an uninstaller.
 
 Unicode true
+XPStyle off
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -194,6 +195,32 @@ FunctionEnd
 Function CustomGUIInit
   SetCtlColors $HWNDPARENT 0xEAEAEA 0x1E1E1E
   Call SetHeaderColors
+  Call StyleNavButtons
+FunctionEnd
+
+; Drops visual-style theming for the control handle in $1.
+Function DisableTheme
+  ${If} $1 != 0
+    System::Call 'uxtheme::SetWindowTheme(p r1, w "", w "")'
+  ${EndIf}
+FunctionEnd
+
+Function StyleNavButtons
+  GetDlgItem $1 $HWNDPARENT 1
+  Call DisableTheme
+  ${If} $1 != 0
+    SetCtlColors $1 0xEAEAEA 0x2A2A2A
+  ${EndIf}
+  GetDlgItem $1 $HWNDPARENT 2
+  Call DisableTheme
+  ${If} $1 != 0
+    SetCtlColors $1 0xEAEAEA 0x2A2A2A
+  ${EndIf}
+  GetDlgItem $1 $HWNDPARENT 3
+  Call DisableTheme
+  ${If} $1 != 0
+    SetCtlColors $1 0xEAEAEA 0x2A2A2A
+  ${EndIf}
 FunctionEnd
 
 Function SetHeaderColors
@@ -231,6 +258,7 @@ Function SetDarkColors
     SetCtlColors $0 0xEAEAEA 0x1E1E1E
   ${EndIf}
   Call SetHeaderColors
+  Call StyleNavButtons
   StrCpy $2 1000
   DarkColors_loop:
     GetDlgItem $1 $0 $2
@@ -260,6 +288,30 @@ Function ComponentsShow
   Call SetDarkColors
   SetCtlColors $mui.ComponentsPage.Text 0xEAEAEA 0x1E1E1E
   SetCtlColors $mui.ComponentsPage.SpaceRequired 0xEAEAEA 0x1E1E1E
+  GetDlgItem $1 $0 1042
+  ${If} $1 != 0
+    SetCtlColors $1 0xEAEAEA 0x1E1E1E
+    ; BS_GROUPBOX forces black text in classic mode, so blank its caption
+    ; and draw a dark STATIC label on the border instead.
+    SendMessage $1 0x000C 0 "STR:" ; WM_SETTEXT
+    System::Call '*(i 0, i 0, i 0, i 0) p.r2'
+    System::Call 'user32::GetWindowRect(p r1, p r2)'
+    System::Call '*$2(i .r3, i .r4, i .r5, i .r6)'
+    System::Call 'user32::ScreenToClient(p r0, p r2)'
+    System::Call '*$2(i .r3, i .r4, i .r5, i .r6)'
+    IntOp $3 $3 + 8
+    IntOp $4 $4 - 6
+    GetDlgItem $7 $0 4242
+    ${If} $7 == 0
+      System::Call 'user32::CreateWindowExW(i 0, w "STATIC", w "Description", i 0x50000000, i r3, i r4, i 90, i 14, p r0, p 4242, p 0, p 0) p .r7'
+    ${EndIf}
+    SendMessage $1 0x0031 0 0 $8 ; WM_GETFONT
+    ${If} $7 != 0
+      SendMessage $7 0x0030 $8 1 ; WM_SETFONT
+      SetCtlColors $7 0xEAEAEA 0x1E1E1E
+    ${EndIf}
+    System::Free $2
+  ${EndIf}
   SendMessage $mui.ComponentsPage.Components 0x111D 0 0x1E1E1E
   SendMessage $mui.ComponentsPage.Components 0x111E 0 0xEAEAEA
 FunctionEnd
@@ -269,16 +321,38 @@ Function DirectoryShow
   SetCtlColors $mui.DirectoryPage.Text 0xEAEAEA 0x1E1E1E
   SetCtlColors $mui.DirectoryPage.SpaceRequired 0xEAEAEA 0x1E1E1E
   SetCtlColors $mui.DirectoryPage.SpaceAvailable 0xEAEAEA 0x1E1E1E
+
   StrCpy $1 $mui.DirectoryPage.DirectoryBox
+  Call DisableTheme
   ${If} $1 != 0
-    System::Call 'uxtheme::SetWindowTheme(p r1, w "", w "")'
     SetCtlColors $1 0xEAEAEA 0x1E1E1E
+  ${EndIf}
+
+  StrCpy $1 $mui.DirectoryPage.Directory
+  Call DisableTheme
+  ${If} $1 != 0
+    SetCtlColors $1 0xEAEAEA 0x161616
+  ${EndIf}
+
+  StrCpy $1 $mui.DirectoryPage.BrowseButton
+  Call DisableTheme
+  ${If} $1 != 0
+    SetCtlColors $1 0xEAEAEA 0x2A2A2A
   ${EndIf}
 FunctionEnd
 
 Function InstFilesShow
   Call SetDarkColors
   SetCtlColors $mui.InstFilesPage.Text 0xEAEAEA 0x1E1E1E
+
+  StrCpy $1 $mui.InstFilesPage.Progress
+  Call DisableTheme
+  SendMessage $mui.InstFilesPage.Progress 0x2001 0 0x161616 ; PBM_SETBKCOLOR
+  SendMessage $mui.InstFilesPage.Progress 0x0409 0 0x384AC9 ; PBM_SETBARCOLOR (coral, BGR)
+
+  SendMessage $mui.InstFilesPage.Log 0x1001 0 0x161616 ; LVM_SETBKCOLOR
+  SendMessage $mui.InstFilesPage.Log 0x1026 0 0x161616 ; LVM_SETTEXTBKCOLOR
+  SendMessage $mui.InstFilesPage.Log 0x1024 0 0xEAEAEA ; LVM_SETTEXTCOLOR
 FunctionEnd
 
 Function FinishShow
