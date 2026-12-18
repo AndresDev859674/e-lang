@@ -4,7 +4,7 @@
 ;            -DSRC_DIR=/abs/path/to/repo etc/installer_win.nsi
 ;
 ; Installs per user into %LOCALAPPDATA%\Programs\e-lang (no UAC prompt),
-; adds the directory to the user PATH, and registers an uninstaller.
+; optionally adds the directory to the user PATH, and registers an uninstaller.
 
 Unicode true
 
@@ -27,6 +27,13 @@ Unicode true
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\E-lang"
 !define APP_KEY "Software\e-lang"
 
+; Matte-black and dark-gray palette: #1E1E1E / #252526 background,
+; #EAEAEA text. The mascot is the only bitmap used (Welcome/Finish sidebar).
+!define MUI_BGCOLOR "1E1E1E"
+!define MUI_TEXTCOLOR "EAEAEA"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "${SRC_DIR}/assets/mascot.bmp"
+!define MUI_WELCOMEFINISHPAGE_BITMAP_NOSTRETCH
+
 Name "E// ${VERSION} (${ARCH})"
 OutFile "${OUT_FILE}"
 InstallDir "$LOCALAPPDATA\Programs\e-lang"
@@ -46,9 +53,23 @@ VIAddVersionKey "CompanyName" "E// (e-lang) authors"
 
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_NOAUTOCLOSE
+
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW WelcomeShow
 !insertmacro MUI_PAGE_WELCOME
+
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW LicenseShow
+!insertmacro MUI_PAGE_LICENSE "${SRC_DIR}/LICENSE"
+
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW ComponentsShow
+!insertmacro MUI_PAGE_COMPONENTS
+
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW DirectoryShow
 !insertmacro MUI_PAGE_DIRECTORY
+
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW InstFilesShow
 !insertmacro MUI_PAGE_INSTFILES
+
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -159,7 +180,47 @@ Function un.RemoveFromPath
   SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000
 FunctionEnd
 
-Section "E// ${VERSION} (${ARCH})" SecMain
+; Recolors the page dialog and its child controls. $HWNDPARENT is the page
+; dialog inside an MUI show callback.
+Function SetDarkColors
+  SetCtlColors $HWNDPARENT 0xEAEAEA 0x1E1E1E
+  StrCpy $0 1000
+  DarkColors_loop:
+    GetDlgItem $1 $HWNDPARENT $0
+    StrCmp $1 0 DarkColors_next
+    SetCtlColors $1 0xEAEAEA 0x1E1E1E
+  DarkColors_next:
+    IntOp $0 $0 + 1
+    IntCmp $0 1200 DarkColors_done DarkColors_loop DarkColors_done
+  DarkColors_done:
+FunctionEnd
+
+Function WelcomeShow
+  Call SetDarkColors
+FunctionEnd
+
+Function LicenseShow
+  Call SetDarkColors
+FunctionEnd
+
+Function ComponentsShow
+  Call SetDarkColors
+FunctionEnd
+
+Function DirectoryShow
+  Call SetDarkColors
+FunctionEnd
+
+Function InstFilesShow
+  Call SetDarkColors
+FunctionEnd
+
+Function FinishShow
+  Call SetDarkColors
+FunctionEnd
+
+Section "Core Compiler & VM" SecCore
+  SectionIn RO
   SetOutPath "$INSTDIR"
   File "${SRC_DIR}/essc.exe"
   File "${SRC_DIR}/essvm.exe"
@@ -168,19 +229,12 @@ Section "E// ${VERSION} (${ARCH})" SecMain
   File "${SRC_DIR}/LICENSE.nasm"
   File "${SRC_DIR}/README.md"
 
-  SetOutPath "$INSTDIR\docs"
-  File /r "${SRC_DIR}/docs/*.*"
-  SetOutPath "$INSTDIR\examples"
-  File /r "${SRC_DIR}/examples/*.*"
-
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-  Call AddToPath
-
   WriteRegStr HKCU "${APP_KEY}" "InstallDir" "$INSTDIR"
 
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "E// ${VERSION} (${ARCH})"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "AndresDev859674"
+  WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "E// (e-lang) authors"
   WriteRegStr HKCU "${UNINST_KEY}" "URLInfoAbout" "https://github.com/AndresDev859674/e-lang"
   WriteRegStr HKCU "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\essc.exe"
@@ -190,6 +244,23 @@ Section "E// ${VERSION} (${ARCH})" SecMain
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
   WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" 2048
 SectionEnd
+
+Section "Documentation, Tools & Examples" SecDocs
+  SetOutPath "$INSTDIR\docs"
+  File /r "${SRC_DIR}/docs/*.*"
+  SetOutPath "$INSTDIR\examples"
+  File /r "${SRC_DIR}/examples/*.*"
+SectionEnd
+
+Section "Add E// to User PATH" SecPath
+  Call AddToPath
+SectionEnd
+
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The essc compiler, the essvm bytecode VM, NASM, and license files."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecDocs} "Language reference, examples, tools, and demo projects."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "Add the install directory to your user PATH so essc and essvm work from CMD or PowerShell."
+!insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
   Call un.RemoveFromPath
