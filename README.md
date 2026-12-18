@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/AndresDev859674/e-lang/refs/heads/master/assets/logo.svg" width="180" alt="E//">
+<img src="https://raw.githubusercontent.com/AndresDev859674/e-lang/refs/heads/master/assets/mascot.svg" width="300" alt="E//">
 
 # E// (`.ess`)
 
