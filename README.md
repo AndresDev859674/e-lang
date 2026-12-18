@@ -146,7 +146,7 @@ Without flakes, `nix-build default.nix` builds the same package. The installed `
 ### CLI
 
 ```text
-usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--org=addr] [--boot] [--linker=builtin|zig|ld] [-l<lib>] [-L<path>] [--emit-asm | --emit-bytecode | --vm]
+usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--org=addr] [--boot] [--linker=builtin|zig|ld] [-l<lib>] [-L<path>] [--emit-asm | --emit-bytecode | --vm] [-nn | --no-nasm]
        essc build [-f build.ess]
 ```
 
@@ -161,6 +161,7 @@ usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--o
 | `--linker=builtin\|zig\|ld` | Windows PE linker. `builtin` (default) is the in-process C99 COFF/PE linker; `ld` and `zig` are optional external linkers. Also settable with `ESS_LINKER`. |
 | `-l<lib>` | Links a shared/import library. On ELF targets this adds the dynamic loader and `-l<lib>` for `ld`. |
 | `-L<path>` | Adds a library search directory for the link step. |
+| `-nn`, `--no-nasm` | **[experimental]** Emits x86-64 machine code directly and writes the executable itself: ELF64 on `x86_64-linux`, PE32+ on `win64`. No `nasm` or `ld` is invoked. |
 | `--emit-asm` | Keep the generated `<output>.asm` next to the executable. |
 | `--emit-bytecode` | Write an `.essb` bytecode file instead of a native binary. |
 | `--vm` | Compile to bytecode and execute it immediately. |
@@ -174,6 +175,10 @@ $ ./essc --target=riscv64 examples/bare_riscv64.ess -o build/bare_riscv64
 $ ./essc examples/vm_test.ess --emit-bytecode -o build/vm_test.essb
 $ ./essvm build/vm_test.essb
 ```
+
+### Experimental zero-toolchain mode (`-nn`)
+
+``essc -nn program.ess -o program`` skips ``nasm`` and ``ld``: the compiler encodes x86-64 machine code in-process and writes the executable itself, as ELF64 on ``x86_64-linux`` or PE32+ on ``win64`` (including the kernel32 import table). It is experimental and limited to those two targets; other targets are rejected with a one-line error.
 
 ### `essc build` and `build.ess`
 
@@ -348,6 +353,7 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | **Endianness** | Explicit `be_*`/`le_*` types, `@endian(big|little)` bitstructs, `--endian=big`, little-endian targets, and big-endian MIPS/PowerPC targets with automatic `le_*`/`be_*` conversion. |
 | **Functions** | `fn name(a: u64, b: u64) -> u64 { ... }` declarations, typed parameters, nested calls, recursion, and `-`/`!`/`~` unary operators. |
 | **Extern C ABI** | `extern fn SDL_Init(flags: u32) -> u32;` bodyless declarations, `extern` assembly symbols, and `-l<lib>`/`-L<path>` dynamic linking against native shared libraries. |
+| **Direct emitter** | `-nn` / `--no-nasm` encodes x86-64 machine code in-process and writes ELF64 or PE32+ directly, with no external assembler or linker. |
 | **Control flow** | `if`/`else`, `while`, comparisons, arithmetic (`+ - * / %`), shifts and bitwise operators (`<< >> & | ^`). |
 | **Syscalls** | `sys_write`, `sys_open`, `sys_read`, `sys_close`, `sys_run`, `argc`, `argv`, `rdtsc`, and TCP: `sys_socket`, `sys_bind`, `sys_listen`, `sys_accept`, `sys_setsockopt`. |
 | **E//VM** | Portable stack-machine bytecode (`.essb`) executed by `essvm`; arenas, indexed memory, strings, `sys_write`, `+`/`-`, and bit packing. |

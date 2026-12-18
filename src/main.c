@@ -7,6 +7,7 @@
 #include "codegen_ppc.h"
 #include "codegen_x86_64.h"
 #include "common.h"
+#include "emit_x86_64_bin.h"
 #include "lexer.h"
 #include "parser.h"
 #include "platform.h"
@@ -26,7 +27,8 @@ static void usage(FILE *stream)
             "[--target=x86_64-linux|x86_64-freestanding|x86_32|x86_16|arm32|riscv64|win32|win64|mips32|mips64|ppc32|ppc64] "
             "[--endian=little|big] [--org=addr] [--boot] "
             "[--linker=builtin|zig|ld] [-l<lib>] [-L<path>] "
-            "[--emit-asm | --emit-bytecode | --vm]\n"
+            "[--emit-asm | --emit-bytecode | --vm] "
+            "[-nn | --no-nasm] [experimental: x86_64-linux, win64]\n"
             "       essc build [-f build.ess]\n");
 }
 
@@ -108,6 +110,7 @@ int main(int argc, char **argv)
     int keep_asm = 0;
     int emit_bytecode = 0;
     int vm_mode = 0;
+    int no_nasm = 0;
     int endian_explicit = 0;
     int default_endian = ENDIAN_LITTLE;
     const char *target_name = platform_default_target_name();
@@ -137,6 +140,9 @@ int main(int argc, char **argv)
         }
         if (strcmp(argv[i], "--emit-asm") == 0) {
             keep_asm = 1;
+        } else if (strcmp(argv[i], "-nn") == 0 ||
+                   strcmp(argv[i], "--no-nasm") == 0) {
+            no_nasm = 1;
         } else if (strcmp(argv[i], "--emit-bytecode") == 0) {
             emit_bytecode = 1;
         } else if (strcmp(argv[i], "--vm") == 0) {
@@ -240,6 +246,10 @@ int main(int argc, char **argv)
         fprintf(stderr, "essc: unknown target '%s'\n", target_name);
         return 1;
     }
+    if (no_nasm && !target_supports_no_nasm(target)) {
+        fprintf(stderr, "essc: -nn is only supported for x86_64-linux and win64\n");
+        return 1;
+    }
     if (!endian_explicit) {
         default_endian = target->little_endian ? ENDIAN_LITTLE : ENDIAN_BIG;
     }
@@ -326,6 +336,56 @@ int main(int argc, char **argv)
 
     asm_path = with_suffix(output, ".asm");
     obj_path = with_suffix(output, ".o");
+    if (no_nasm) {
+        FILE *tmp = tmpfile();
+        char *asm_text = NULL;
+        long asm_len;
+        int ok = 0;
+
+        if (tmp == NULL) {
+            fprintf(stderr, "essc: cannot create a temporary assembly stream\n");
+        } else {
+            if (!target->codegen(tmp, program, err, sizeof(err))) {
+                fprintf(stderr, "essc: %s\n", err);
+            } else if (fflush(tmp) != 0 || fseek(tmp, 0, SEEK_END) != 0 ||
+                       (asm_len = ftell(tmp)) < 0 || fseek(tmp, 0, SEEK_SET) != 0) {
+                fprintf(stderr, "essc: cannot read the temporary assembly stream\n");
+            } else {
+                asm_text = (char *)ess_malloc((size_t)asm_len + 1);
+                if (fread(asm_text, 1, (size_t)asm_len, tmp) != (size_t)asm_len) {
+                    fprintf(stderr, "essc: cannot read the temporary assembly stream\n");
+                } else {
+                    asm_text[asm_len] = '\0';
+                    if (keep_asm) {
+                        FILE *asm_out = fopen(asm_path, "w");
+                        if (asm_out != NULL) {
+                            fwrite(asm_text, 1, (size_t)asm_len, asm_out);
+                            fclose(asm_out);
+                        }
+                    }
+                    if (!emit_x86_64_bin(asm_text, output,
+                                         target->id == ESS_TARGET_WIN64,
+                                         err, sizeof(err))) {
+                        fprintf(stderr, "essc: %s\n", err);
+                    } else {
+                        ok = 1;
+                    }
+                }
+                free(asm_text);
+            }
+            fclose(tmp);
+        }
+        free(obj_path);
+        free(asm_path);
+        if (!ok) {
+            goto fail;
+        }
+        ast_free_program(program);
+        lexer_free(&tokens);
+        free(source);
+        free(output);
+        return 0;
+    }
     asm_file = fopen(asm_path, "w");
     if (asm_file == NULL) {
         fprintf(stderr, "essc: cannot write '%s'\n", asm_path);

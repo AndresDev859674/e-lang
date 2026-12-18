@@ -38,5 +38,7 @@ const EssTarget *target_lookup(const char *name);
 int target_valid_register(const EssTarget *target, const char *name);
 /* Bytes per analyzer stack slot for a target's code generator. */
 int target_slot_bytes(const EssTarget *target);
+/* Whether the target has a direct machine-code emitter (-nn). */
+int target_supports_no_nasm(const EssTarget *target);
 
 #endif /* ESS_TARGET_H */

@@ -176,3 +176,12 @@ int target_slot_bytes(const EssTarget *target)
         return 8;
     }
 }
+
+int target_supports_no_nasm(const EssTarget *target)
+{
+    if (target == NULL) {
+        return 0;
+    }
+    return target->id == ESS_TARGET_X86_64_LINUX ||
+           target->id == ESS_TARGET_WIN64;
+}
