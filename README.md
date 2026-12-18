@@ -7,9 +7,8 @@
 **My answer to C++ and Rust is their lightness, despite also being a hybrid programming language, and their absolute speed. No dependencies, no libc, and no runtime :)**
 
 <p align="center">
-  <a href="https://github.com/AndresDev859674/e-lang/actions/workflows/main.yml"><img alt="Build Status" src="https://shields.io/github/actions/workflow/status/AndresDev859674/e-lang/main.yml?branch=master&style=flat&labelColor=111111&logo=github&logoColor=grey"></a>
-  <img src="https://shields.io/badge/release-0.4.1-46B884?style=flat&labelColor=111111"></a>
-  <a href="LICENSE"><img alt="License: BSD 2-Clause" src="https://shields.io/badge/license-BSD%202--Clause-46B884?style=flat&labelColor=111111"></a>
+  <img src="https://shields.io/badge/release-0.4.1-C84638?style=flat&labelColor=111111"></a>
+  <a href="LICENSE"><img alt="License: BSD 2-Clause" src="https://shields.io/badge/license-BSD%202--Clause-C84638?style=flat&labelColor=111111"></a>
 </p>
 
 </div>
@@ -562,6 +561,14 @@ These limits are documented with workarounds in the relevant chapters. They are 
 E// compiles and runs native code and is not a sandbox. See [`SECURITY.md`](SECURITY.rst) for the memory-safety model, threat models for untrusted `.ess`/`.essb` input, and private vulnerability reporting.
 
 ---
+
+## Status
+
+<p align="center">
+   <a href="https://github.com/AndresDev859674/e-lang/actions/workflows/main.yml"><img alt="Build Status" src="https://shields.io/github/actions/workflow/status/AndresDev859674/e-lang/main.yml?branch=master&style=flat&labelColor=111111&logo=github&logoColor=grey"></a>
+</p>
+
+
 
 ## License
 
