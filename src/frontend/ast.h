@@ -12,7 +12,8 @@ typedef enum {
     TYPE_BIN,               /* bin<N> */
     TYPE_PTR,               /* ptr<T>: width holds the target width */
     TYPE_STR,               /* session-backed dynamic string */
-    TYPE_VEC                /* session-backed dynamic array vec<T> */
+    TYPE_VEC,               /* session-backed dynamic array vec<T> */
+    TYPE_STRUCT             /* named in-memory struct (struct_name in AST) */
 } EssType;
 
 /* Byte order is resolved by the analyzer: ENDIAN_DEFAULT means "use the
@@ -24,6 +25,46 @@ typedef enum {
 } Endian;
 
 typedef struct BitStruct BitStruct;
+typedef struct StructDef StructDef;
+
+/* One field of an in-memory struct. `offset` and `size` are filled in by the
+ * analyzer when the layout is computed. */
+typedef struct {
+    char *name;
+    EssType type;
+    int width;                  /* scalar bit width, or pointer target width */
+    int endian;
+    int elem_type;              /* vec<T> element type */
+    int elem_width;             /* vec<T> element width */
+    char *struct_name;          /* named struct type, if any */
+    size_t array_count;         /* fixed array length, 0 for scalar */
+    const StructDef *struct_def;/* resolved named struct */
+    size_t offset;
+    size_t size;
+    size_t align;
+    size_t elem_size;           /* element size for indexing */
+} StructField;
+
+struct StructDef {
+    char *name;
+    StructField *fields;
+    size_t field_count;
+    size_t size;
+    size_t align;
+    int state;                  /* 0 unresolved, 1 computing, 2 done */
+};
+
+/* Result of parsing a type: scalar metadata plus an optional named struct and
+ * fixed array length. The named struct is resolved by the analyzer. */
+typedef struct {
+    EssType type;
+    int width;
+    int endian;
+    int elem_type;
+    int elem_width;
+    char *struct_name;          /* malloc'd, may be NULL */
+    size_t array_count;         /* 0 for a scalar */
+} TypeSpec;
 
 typedef enum {
     UNOP_NEG = 0,           /* -x */
@@ -62,7 +103,8 @@ typedef enum {
     EXPR_FIELD,            /* str.ptr, str.len, vec.len */
     EXPR_BUILTIN,          /* argc, argv, sys_open, sys_read, sys_run */
     EXPR_UNARY,            /* -x, !x, ~x */
-    EXPR_CALL              /* user-defined function call */
+    EXPR_CALL,             /* user-defined function call */
+    EXPR_SIZEOF            /* sizeof(type) or sizeof(expr) */
 } ExprKind;
 
 typedef struct Expr {
@@ -93,6 +135,15 @@ typedef struct Expr {
     int width;                  /* uN / bin<N> bit width */
     const BitStruct *layout;    /* BITPACK: resolved bitstruct */
     int total_bits;             /* BITPACK: packed result width */
+    const StructDef *struct_def;/* struct value / pointee / array element */
+    size_t array_count;         /* fixed array length, 0 for scalar */
+    size_t type_size;           /* total byte size of this value's type */
+    size_t block_slots;         /* frame slots occupied by an aggregate */
+    size_t field_offset;        /* FIELD: byte offset inside the struct */
+    int base_is_array;          /* INDEX: base is a fixed array */
+    int base_is_ptr;            /* FIELD: base holds a pointer */
+    int field_is_meta;          /* FIELD: str/vec .ptr/.len pseudo-field */
+    size_t stride;              /* INDEX: element stride in bytes */
     int line;
 } Expr;
 
@@ -149,6 +200,17 @@ struct Stmt {
     size_t used_slot;           /* ARENA */
     size_t stack_bytes;         /* BLOCK, ARENA, SESSION, HIGH, LOW: locals on entry */
     size_t slot;                /* LET: resolved stack slot */
+    char *type_name;            /* LET / REG / ASSIGN: named struct type */
+    const StructDef *struct_def;/* LET / REG / ASSIGN: resolved struct type */
+    size_t array_count;         /* LET / REG: fixed array length */
+    size_t type_size;           /* LET / REG: total byte size */
+    size_t block_slots;         /* LET / REG: frame slots occupied */
+    char *field;                /* ASSIGN / INDEX_SET: field name */
+    size_t field_offset;        /* ASSIGN / INDEX_SET: field byte offset */
+    int initialized;            /* LET: an initializer expression was given */
+    int base_is_array;          /* INDEX_SET / ASSIGN field: base is an array */
+    int base_is_ptr;            /* ASSIGN field: base holds a pointer */
+    size_t stride;              /* INDEX_SET: element stride in bytes */
     int line;
 };
 
@@ -162,6 +224,8 @@ typedef struct {
     EssType type;
     int width;
     int endian;
+    char *struct_name;
+    size_t array_count;
 } Param;
 
 typedef struct {
@@ -169,6 +233,8 @@ typedef struct {
     EssType return_type;
     int return_width;
     int return_endian;
+    char *return_struct_name;
+    size_t return_array_count;
     int mode;                   /* HybridMode: @low or @high */
     Param *params;
     size_t param_count;
@@ -202,6 +268,8 @@ typedef struct {
     size_t function_count;
     BitStruct *bitstructs;
     size_t bitstruct_count;
+    StructDef *structs;
+    size_t struct_count;
     StringLiteral *strings;
     size_t string_count;
     int default_endian;         /* selected by --endian, ENDIAN_LITTLE by default */
@@ -215,6 +283,9 @@ void ast_add_function(Program *program, Function function);
 void ast_add_param(Function *function, Param param);
 void ast_add_bitstruct(Program *program, BitStruct layout);
 const BitStruct *ast_find_bitstruct(const Program *program, const char *name);
+void ast_add_struct(Program *program, StructDef layout);
+StructDef *ast_find_struct(Program *program, const char *name);
+const StructDef *ast_find_struct_const(const Program *program, const char *name);
 void ast_add_field(BitStruct *layout, BitField field);
 void ast_add_stmt(Function *function, Stmt stmt);
 void ast_add_child_stmt(Stmt *parent, Stmt child);

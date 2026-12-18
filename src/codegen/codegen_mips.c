@@ -143,9 +143,122 @@ static void emit_byte_swap(FILE *out, const char *reg, int bytes)
     (void)end;
 }
 
-static void emit_load(FILE *out, const Expr *expr)   /* result in $v0 */
+static int expr_is_aggregate(const Expr *expr)
 {
-    if (expr->reg_name != NULL) {
+    return expr->array_count > 0 || expr->type == TYPE_STRUCT;
+}
+
+/* Aggregate address into $t1, then copied to dest. */
+static void emit_aggregate_addr(FILE *out, const Expr *expr, const char *dest)
+{
+    if (expr->kind == EXPR_IDENT) {
+        if (expr->reg_name != NULL) {
+            fprintf(out, "    move $t1, $%s\n", expr->reg_name);
+        } else if (slot_offset(expr->slot + expr->block_slots - 1) <= 32767) {
+            fprintf(out, "    %s $t1, $fp, -%zu\n", addi_op,
+                    slot_offset(expr->slot + expr->block_slots - 1));
+        } else {
+            fprintf(out, "    %s $t1, %zu\n", li_op,
+                    slot_offset(expr->slot + expr->block_slots - 1));
+            fprintf(out, "    %s $t1, $fp, $t1\n", sub_op);
+        }
+    } else if (expr->kind == EXPR_INDEX) {
+        if (expr->reg_name != NULL) {
+            fprintf(out, "    move $t1, $%s\n", expr->reg_name);
+        } else if (expr->base_is_array) {
+            fprintf(out, "    %s $t1, $fp, -%zu\n", addi_op,
+                    slot_offset(expr->slot + expr->block_slots - 1));
+        } else {
+            fprintf(out, "    %s $t1, -%zu($fp)\n", ld_op, slot_offset(expr->slot));
+        }
+        emit_push(out, "$t1");
+        emit_expr(out, expr->sub);
+        fprintf(out, "    move $t0, $v0\n");
+        emit_pop(out, "$t1");
+        if (expr->stride > 1) {
+            fprintf(out, "    %s $t2, %zu\n", li_op, expr->stride);
+            fprintf(out, "    mult $t0, $t2\n");
+            fprintf(out, "    mflo $t0\n");
+        }
+        fprintf(out, "    %s $t1, $t1, $t0\n", add_op);
+    } else if (expr->kind == EXPR_FIELD) {
+        if (expr->sub != NULL) {
+            if (expr->reg_name != NULL) {
+                fprintf(out, "    move $t1, $%s\n", expr->reg_name);
+            } else if (expr->base_is_array) {
+                fprintf(out, "    %s $t1, $fp, -%zu\n", addi_op,
+                        slot_offset(expr->slot + expr->block_slots - 1));
+            } else {
+                fprintf(out, "    %s $t1, -%zu($fp)\n", ld_op,
+                        slot_offset(expr->slot));
+            }
+            emit_push(out, "$t1");
+            emit_expr(out, expr->sub);
+            fprintf(out, "    move $t0, $v0\n");
+            emit_pop(out, "$t1");
+            if (expr->stride > 1) {
+                fprintf(out, "    %s $t2, %zu\n", li_op, expr->stride);
+                fprintf(out, "    mult $t0, $t2\n");
+                fprintf(out, "    mflo $t0\n");
+            }
+            fprintf(out, "    %s $t1, $t1, $t0\n", add_op);
+        } else if (expr->base_is_ptr) {
+            if (expr->reg_name != NULL) {
+                fprintf(out, "    move $t1, $%s\n", expr->reg_name);
+            } else {
+                fprintf(out, "    %s $t1, -%zu($fp)\n", ld_op,
+                        slot_offset(expr->slot));
+            }
+        } else {
+            fprintf(out, "    %s $t1, $fp, -%zu\n", addi_op,
+                    slot_offset(expr->slot + expr->block_slots - 1));
+        }
+        if (expr->field_offset > 0) {
+            fprintf(out, "    %s $t1, $t1, %zu\n", addi_op, expr->field_offset);
+        }
+    }
+    if (strcmp(dest, "$t1") != 0) {
+        fprintf(out, "    move %s, $t1\n", dest);
+    }
+}
+
+static void emit_load_addr(FILE *out, int bytes, int endian, int width)
+{
+    if (bytes == 1) {
+        fprintf(out, "    lbu $v0, 0($t1)\n");
+    } else if (bytes == 2) {
+        fprintf(out, "    lhu $v0, 0($t1)\n");
+    } else if (bytes == 4 || !is_64) {
+        fprintf(out, "    lw $v0, 0($t1)\n");
+    } else {
+        fprintf(out, "    ld $v0, 0($t1)\n");
+    }
+    if (endian_needs_swap(endian, width)) {
+        emit_byte_swap(out, "$v0", bytes);
+    }
+}
+
+static void emit_store_v0(FILE *out, int bytes, int endian, int width)
+{
+    if (endian_needs_swap(endian, width)) {
+        /* The swap helper uses $t0-$t3; preserve the store address. */
+        emit_push(out, "$t1");
+        emit_byte_swap(out, "$v0", bytes);
+        emit_pop(out, "$t1");
+    }
+    if (bytes == 1) {
+        fprintf(out, "    sb $v0, 0($t1)\n");
+    } else if (bytes == 2) {
+        fprintf(out, "    sh $v0, 0($t1)\n");
+    } else if (bytes == 4 || !is_64) {
+        fprintf(out, "    sw $v0, 0($t1)\n");
+    } else {
+        fprintf(out, "    sd $v0, 0($t1)\n");
+    }
+}
+
+static void emit_load(FILE *out, const Expr *expr)   /* result in $v0 */
+{    if (expr->reg_name != NULL) {
         fprintf(out, "    move $v0, $%s\n", expr->reg_name);
     } else {
         fprintf(out, "    %s $v0, -%zu($fp)\n", ld_op, slot_offset(expr->slot));
@@ -197,6 +310,13 @@ static void emit_expr(FILE *out, const Expr *expr)
         break;
 
     case EXPR_IDENT:
+        if (expr_is_aggregate(expr)) {
+            emit_aggregate_addr(out, expr, "$v0");
+            break;
+        }
+        emit_load(out, expr);
+        break;
+
     case EXPR_MOVE:
         emit_load(out, expr);
         break;
@@ -206,32 +326,12 @@ static void emit_expr(FILE *out, const Expr *expr)
             /* Rejected by validation. */
             break;
         }
-        emit_expr(out, expr->sub);       /* byte index */
-        fprintf(out, "    move $t0, $v0\n");
-        if (expr->reg_name != NULL) {
-            fprintf(out, "    move $t1, $%s\n", expr->reg_name);
+        emit_aggregate_addr(out, expr, "$t1");
+        if (expr->type == TYPE_STRUCT) {
+            fprintf(out, "    move $v0, $t1\n");
         } else {
-            fprintf(out, "    %s $t1, -%zu($fp)\n", ld_op,
-                    slot_offset(expr->slot));
-        }
-        fprintf(out, "    %s $t1, $t1, $t0\n", add_op);
-        if (expr->elem_size == 2) {
-            fprintf(out, "    lhu $v0, 0($t1)\n");
-            if (endian_needs_swap(expr->endian, 16)) {
-                emit_byte_swap(out, "$v0", 2);
-            }
-        } else if (expr->elem_size == 4) {
-            fprintf(out, "    %s $v0, 0($t1)\n", is_64 ? "lwu" : "lw");
-            if (endian_needs_swap(expr->endian, 32)) {
-                emit_byte_swap(out, "$v0", 4);
-            }
-        } else if (expr->elem_size == 8 && is_64) {
-            fprintf(out, "    ld $v0, 0($t1)\n");
-            if (endian_needs_swap(expr->endian, 64)) {
-                emit_byte_swap(out, "$v0", 8);
-            }
-        } else {
-            fprintf(out, "    lbu $v0, 0($t1)\n");
+            emit_load_addr(out, expr->elem_size, expr->endian,
+                           expr->elem_size * 8);
         }
         break;
     }
@@ -324,6 +424,10 @@ static void emit_expr(FILE *out, const Expr *expr)
         emit_user_call(out, expr->name, expr->args, expr->arg_count);
         break;
 
+    case EXPR_SIZEOF:
+        fprintf(out, "    %s $v0, %u\n", li_op, (unsigned int)expr->type_size);
+        break;
+
     case EXPR_BITPACK: {
         const BitStruct *layout = expr->layout;
         size_t value_index = 0;
@@ -370,7 +474,18 @@ static void emit_expr(FILE *out, const Expr *expr)
     }
 
     case EXPR_FIELD:
-        /* Rejected by validation. */
+        if (expr->field_is_meta) {
+            fprintf(out, "    %s $v0, -%zu($fp)\n", ld_op, slot_offset(expr->slot));
+            fprintf(out, "    %s $v0, 0($v0)\n", ld_op);
+            break;
+        }
+        emit_aggregate_addr(out, expr, "$t1");
+        if (expr->type == TYPE_STRUCT || expr->array_count > 0) {
+            fprintf(out, "    move $v0, $t1\n");
+        } else {
+            emit_load_addr(out, (int)expr->elem_size, expr->endian,
+                           expr->width);
+        }
         break;
 
     case EXPR_BUILTIN: {
@@ -444,7 +559,40 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
 
     switch (stmt->kind) {
     case STMT_LET:
+        if (!stmt->initialized &&
+            (stmt->array_count > 0 || stmt->type == TYPE_STRUCT)) {
+            size_t k;
+            for (k = 0; k < stmt->block_slots; ++k) {
+                fprintf(out, "    %s $t0, 0\n", li_op);
+                fprintf(out, "    %s $t0, -%zu($fp)\n", sd_op,
+                        slot_offset(stmt->slot + stmt->block_slots - k - 1));
+            }
+            break;
+        }
+        /* fall through */
     case STMT_ASSIGN:
+        if (stmt->kind == STMT_ASSIGN && stmt->field != NULL) {
+            if (stmt->base_is_ptr) {
+                if (stmt->reg_name != NULL) {
+                    fprintf(out, "    move $t1, $%s\n", stmt->reg_name);
+                } else {
+                    fprintf(out, "    %s $t1, -%zu($fp)\n", ld_op,
+                            slot_offset(stmt->slot));
+                }
+            } else {
+                fprintf(out, "    %s $t1, $fp, -%zu\n", addi_op,
+                        slot_offset(stmt->slot + stmt->block_slots - 1));
+            }
+            if (stmt->field_offset > 0) {
+                fprintf(out, "    %s $t1, $t1, %zu\n", addi_op,
+                        stmt->field_offset);
+            }
+            emit_push(out, "$t1");
+            emit_expr(out, &stmt->value);
+            emit_pop(out, "$t1");
+            emit_store_v0(out, stmt->elem_size, stmt->endian, stmt->width);
+            break;
+        }
         emit_expr(out, &stmt->value);
         if (stmt->type != TYPE_PTR &&
             endian_needs_swap(stmt->endian, stmt->width)) {
@@ -477,31 +625,33 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
         break;
 
     case STMT_INDEX_SET:
-        emit_expr(out, &stmt->index);    /* byte offset */
-        emit_push(out, "$v0");
-        emit_expr(out, &stmt->value);    /* value */
-        /* recover offset into $t4; value in $v0 */
-        fprintf(out, "    %s $t4, 0($sp)\n", ld_op);
-        emit_sp_adjust(out, slot_bytes);
-        if (endian_needs_swap(stmt->endian, stmt->elem_size * 8)) {
-            emit_byte_swap(out, "$v0", stmt->elem_size);
-        }
-        if (stmt->reg_name != NULL) {
+        if (stmt->base_is_array) {
+            fprintf(out, "    %s $t1, $fp, -%zu\n", addi_op,
+                    slot_offset(stmt->slot + stmt->block_slots - 1));
+        } else if (stmt->reg_name != NULL) {
             fprintf(out, "    move $t1, $%s\n", stmt->reg_name);
         } else {
             fprintf(out, "    %s $t1, -%zu($fp)\n", ld_op,
                     slot_offset(stmt->slot));
         }
-        fprintf(out, "    %s $t1, $t1, $t4\n", add_op);
-        if (stmt->elem_size == 2) {
-            fprintf(out, "    sh $v0, 0($t1)\n");
-        } else if (stmt->elem_size == 4) {
-            fprintf(out, "    sw $v0, 0($t1)\n");
-        } else if (stmt->elem_size == 8 && is_64) {
-            fprintf(out, "    sd $v0, 0($t1)\n");
-        } else {
-            fprintf(out, "    sb $v0, 0($t1)\n");
+        emit_push(out, "$t1");
+        emit_expr(out, &stmt->index);
+        fprintf(out, "    move $t0, $v0\n");
+        emit_pop(out, "$t1");
+        if (stmt->stride > 1) {
+            fprintf(out, "    %s $t2, %zu\n", li_op, stmt->stride);
+            fprintf(out, "    mult $t0, $t2\n");
+            fprintf(out, "    mflo $t0\n");
         }
+        fprintf(out, "    %s $t1, $t1, $t0\n", add_op);
+        if (stmt->field != NULL && stmt->field_offset > 0) {
+            fprintf(out, "    %s $t1, $t1, %zu\n", addi_op,
+                    stmt->field_offset);
+        }
+        emit_push(out, "$t1");
+        emit_expr(out, &stmt->value);
+        emit_pop(out, "$t1");
+        emit_store_v0(out, stmt->elem_size, stmt->endian, stmt->width);
         break;
 
     case STMT_RAW:
@@ -708,13 +858,17 @@ static int check_expr_supported(const Expr *expr, char *err, size_t err_size)
     }
     if (expr->type == TYPE_STR || expr->type == TYPE_VEC ||
         (expr->kind == EXPR_BINARY && expr->str_concat) ||
-        expr->kind == EXPR_FIELD) {
+        (expr->kind == EXPR_FIELD && expr->field_is_meta)) {
         snprintf(err, err_size, "high-level constructs are not supported by %s",
                  is_64 ? "mips64" : "mips32");
         return 0;
     }
     if (!is_64 &&
-        (expr->elem_size == 8 ||
+        ((expr->elem_size == 8 &&
+          (expr->kind == EXPR_INDEX || expr->kind == EXPR_ALLOC ||
+           expr->kind == EXPR_BINARY || expr->kind == EXPR_BITPACK ||
+           (expr->kind == EXPR_FIELD && !expr->field_is_meta &&
+            expr->struct_def == NULL))) ||
          (expr->width > 32 && endian_needs_swap(expr->endian, expr->width)))) {
         snprintf(err, err_size, "64-bit value is not supported by mips32");
         return 0;
@@ -746,7 +900,9 @@ static int check_stmt_supported(const Stmt *stmt, char *err, size_t err_size)
         return 0;
     }
     if (!is_64 &&
-        (stmt->elem_size == 8 ||
+        ((stmt->elem_size == 8 &&
+          (stmt->kind == STMT_INDEX_SET ||
+           (stmt->kind == STMT_ASSIGN && stmt->field != NULL))) ||
          (stmt->width > 32 && endian_needs_swap(stmt->endian, stmt->width)))) {
         snprintf(err, err_size, "64-bit value is not supported by mips32");
         return 0;

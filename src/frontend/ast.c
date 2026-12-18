@@ -58,6 +58,35 @@ const BitStruct *ast_find_bitstruct(const Program *program, const char *name)
     return NULL;
 }
 
+void ast_add_struct(Program *program, StructDef layout)
+{
+    program->structs = (StructDef *)ess_realloc(
+        program->structs, (program->struct_count + 1) * sizeof(*program->structs));
+    program->structs[program->struct_count++] = layout;
+}
+
+StructDef *ast_find_struct(Program *program, const char *name)
+{
+    size_t i;
+    for (i = 0; i < program->struct_count; ++i) {
+        if (strcmp(program->structs[i].name, name) == 0) {
+            return &program->structs[i];
+        }
+    }
+    return NULL;
+}
+
+const StructDef *ast_find_struct_const(const Program *program, const char *name)
+{
+    size_t i;
+    for (i = 0; i < program->struct_count; ++i) {
+        if (strcmp(program->structs[i].name, name) == 0) {
+            return &program->structs[i];
+        }
+    }
+    return NULL;
+}
+
 void ast_add_field(BitStruct *layout, BitField field)
 {
     layout->fields = (BitField *)ess_realloc(
@@ -126,7 +155,7 @@ static void ast_free_expr(Expr *expr)
     if (expr->kind == EXPR_IDENT || expr->kind == EXPR_INDEX ||
         expr->kind == EXPR_MOVE || expr->kind == EXPR_BITPACK ||
         expr->kind == EXPR_FIELD || expr->kind == EXPR_BUILTIN ||
-        expr->kind == EXPR_CALL) {
+        expr->kind == EXPR_CALL || expr->kind == EXPR_SIZEOF) {
         free(expr->name);
     }
 }
@@ -136,6 +165,8 @@ static void ast_free_stmt(Stmt *stmt)
     size_t i;
     free(stmt->name);
     free(stmt->reg_name);
+    free(stmt->type_name);
+    free(stmt->field);
     ast_free_expr(&stmt->value);
     ast_free_expr(&stmt->index);
     ast_free_expr(&stmt->cond);
@@ -165,8 +196,10 @@ static void ast_free_function(Function *function)
 {
     size_t i;
     free(function->name);
+    free(function->return_struct_name);
     for (i = 0; i < function->param_count; ++i) {
         free(function->params[i].name);
+        free(function->params[i].struct_name);
     }
     free(function->params);
     for (i = 0; i < function->body_count; ++i) {
@@ -194,6 +227,16 @@ void ast_free_program(Program *program)
         free(program->bitstructs[i].fields);
     }
     free(program->bitstructs);
+    for (i = 0; i < program->struct_count; ++i) {
+        size_t f;
+        for (f = 0; f < program->structs[i].field_count; ++f) {
+            free(program->structs[i].fields[f].name);
+            free(program->structs[i].fields[f].struct_name);
+        }
+        free(program->structs[i].fields);
+        free(program->structs[i].name);
+    }
+    free(program->structs);
     for (i = 0; i < program->string_count; ++i) {
         free(program->strings[i].bytes);
     }

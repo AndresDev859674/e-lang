@@ -153,6 +153,113 @@ static void emit_byte_swap(FILE *out, const char *reg, int bytes)
 }
 
 
+static int expr_is_aggregate(const Expr *expr)
+{
+    return expr->array_count > 0 || expr->type == TYPE_STRUCT;
+}
+
+/* Aggregate address into r11, then copied to dest. */
+static void emit_aggregate_addr(FILE *out, const Expr *expr, const char *dest)
+{
+    if (expr->kind == EXPR_IDENT) {
+        if (expr->reg_name != NULL) {
+            fprintf(out, "    mr r11, %s\n", expr->reg_name);
+        } else if (slot_offset(expr->slot + expr->block_slots - 1) <= 32767) {
+            fprintf(out, "    %s r11, r31, -%zu\n", addi_op,
+                    slot_offset(expr->slot + expr->block_slots - 1));
+        } else {
+            fprintf(out, "    li r11, %zu\n",
+                    slot_offset(expr->slot + expr->block_slots - 1));
+            fprintf(out, "    %s r11, r31, r11\n", sub_op);
+        }
+    } else if (expr->kind == EXPR_INDEX) {
+        if (expr->reg_name != NULL) {
+            fprintf(out, "    mr r11, %s\n", expr->reg_name);
+        } else if (expr->base_is_array) {
+            fprintf(out, "    %s r11, r31, -%zu\n", addi_op,
+                    slot_offset(expr->slot + expr->block_slots - 1));
+        } else {
+            fprintf(out, "    %s r11, -%zu(r31)\n", ld_op, slot_offset(expr->slot));
+        }
+        emit_push(out, "r11");
+        emit_expr(out, expr->sub);
+        fprintf(out, "    mr r4, r3\n");
+        emit_pop(out, "r11");
+        if (expr->stride > 1) {
+            fprintf(out, "    mulli r4, r4, %zu\n", expr->stride);
+        }
+        fprintf(out, "    %s r11, r11, r4\n", add_op);
+    } else if (expr->kind == EXPR_FIELD) {
+        if (expr->sub != NULL) {
+            if (expr->reg_name != NULL) {
+                fprintf(out, "    mr r11, %s\n", expr->reg_name);
+            } else if (expr->base_is_array) {
+                fprintf(out, "    %s r11, r31, -%zu\n", addi_op,
+                        slot_offset(expr->slot + expr->block_slots - 1));
+            } else {
+                fprintf(out, "    %s r11, -%zu(r31)\n", ld_op,
+                        slot_offset(expr->slot));
+            }
+            emit_push(out, "r11");
+            emit_expr(out, expr->sub);
+            fprintf(out, "    mr r4, r3\n");
+            emit_pop(out, "r11");
+            if (expr->stride > 1) {
+                fprintf(out, "    mulli r4, r4, %zu\n", expr->stride);
+            }
+            fprintf(out, "    %s r11, r11, r4\n", add_op);
+        } else if (expr->base_is_ptr) {
+            if (expr->reg_name != NULL) {
+                fprintf(out, "    mr r11, %s\n", expr->reg_name);
+            } else {
+                fprintf(out, "    %s r11, -%zu(r31)\n", ld_op,
+                        slot_offset(expr->slot));
+            }
+        } else {
+            fprintf(out, "    %s r11, r31, -%zu\n", addi_op,
+                    slot_offset(expr->slot + expr->block_slots - 1));
+        }
+        if (expr->field_offset > 0) {
+            fprintf(out, "    %s r11, r11, %zu\n", addi_op, expr->field_offset);
+        }
+    }
+    if (strcmp(dest, "r11") != 0) {
+        fprintf(out, "    mr %s, r11\n", dest);
+    }
+}
+
+static void emit_load_addr(FILE *out, int bytes, int endian, int width)
+{
+    if (bytes == 1) {
+        fprintf(out, "    lbz r3, 0(r11)\n");
+    } else if (bytes == 2) {
+        fprintf(out, "    lhz r3, 0(r11)\n");
+    } else if (bytes == 4) {
+        fprintf(out, "    lwz r3, 0(r11)\n");
+    } else {
+        fprintf(out, "    ld r3, 0(r11)\n");
+    }
+    if (endian_needs_swap(endian, width)) {
+        emit_byte_swap(out, "r3", bytes);
+    }
+}
+
+static void emit_store_r3(FILE *out, int bytes, int endian, int width)
+{
+    if (endian_needs_swap(endian, width)) {
+        emit_byte_swap(out, "r3", bytes);
+    }
+    if (bytes == 1) {
+        fprintf(out, "    stb r3, 0(r11)\n");
+    } else if (bytes == 2) {
+        fprintf(out, "    sth r3, 0(r11)\n");
+    } else if (bytes == 4) {
+        fprintf(out, "    stw r3, 0(r11)\n");
+    } else {
+        fprintf(out, "    std r3, 0(r11)\n");
+    }
+}
+
 static void emit_load(FILE *out, const Expr *expr)   /* result in r3 */
 {
     if (expr->reg_name != NULL) {
@@ -228,6 +335,13 @@ static void emit_expr(FILE *out, const Expr *expr)
     }
 
     case EXPR_IDENT:
+        if (expr_is_aggregate(expr)) {
+            emit_aggregate_addr(out, expr, "r3");
+            break;
+        }
+        emit_load(out, expr);
+        break;
+
     case EXPR_MOVE:
         emit_load(out, expr);
         break;
@@ -236,31 +350,12 @@ static void emit_expr(FILE *out, const Expr *expr)
         if (expr->base_is_vec) {
             break;   /* rejected by validation */
         }
-        emit_expr(out, expr->sub);       /* byte index */
-        fprintf(out, "    mr r4, r3\n");
-        if (expr->reg_name != NULL) {
-            fprintf(out, "    mr r5, %s\n", expr->reg_name);
+        emit_aggregate_addr(out, expr, "r11");
+        if (expr->type == TYPE_STRUCT) {
+            fprintf(out, "    mr r3, r11\n");
         } else {
-            fprintf(out, "    %s r5, -%zu(r31)\n", ld_op, slot_offset(expr->slot));
-        }
-        fprintf(out, "    %s r5, r5, r4\n", add_op);
-        if (expr->elem_size == 2) {
-            fprintf(out, "    lhz r3, 0(r5)\n");
-            if (endian_needs_swap(expr->endian, 16)) {
-                emit_byte_swap(out, "r3", 2);
-            }
-        } else if (expr->elem_size == 4) {
-            fprintf(out, "    lwz r3, 0(r5)\n");
-            if (endian_needs_swap(expr->endian, 32)) {
-                emit_byte_swap(out, "r3", 4);
-            }
-        } else if (expr->elem_size == 8 && is_64) {
-            fprintf(out, "    ld r3, 0(r5)\n");
-            if (endian_needs_swap(expr->endian, 64)) {
-                emit_byte_swap(out, "r3", 8);
-            }
-        } else {
-            fprintf(out, "    lbz r3, 0(r5)\n");
+            emit_load_addr(out, expr->elem_size, expr->endian,
+                           expr->elem_size * 8);
         }
         break;
 
@@ -365,6 +460,10 @@ static void emit_expr(FILE *out, const Expr *expr)
         emit_user_call(out, expr->name, expr->args, expr->arg_count);
         break;
 
+    case EXPR_SIZEOF:
+        fprintf(out, "    li r3, %u\n", (unsigned int)expr->type_size);
+        break;
+
     case EXPR_BITPACK: {
         const BitStruct *layout = expr->layout;
         size_t value_index = 0;
@@ -419,7 +518,19 @@ static void emit_expr(FILE *out, const Expr *expr)
     }
 
     case EXPR_FIELD:
-        break;   /* rejected by validation */
+        if (expr->field_is_meta) {
+            fprintf(out, "    %s r3, -%zu(r31)\n", ld_op, slot_offset(expr->slot));
+            fprintf(out, "    %s r3, 0(r3)\n", ld_op);
+            break;
+        }
+        emit_aggregate_addr(out, expr, "r11");
+        if (expr->type == TYPE_STRUCT || expr->array_count > 0) {
+            fprintf(out, "    mr r3, r11\n");
+        } else {
+            emit_load_addr(out, (int)expr->elem_size, expr->endian,
+                           expr->width);
+        }
+        break;
 
     case EXPR_BUILTIN: {
         const char *helper = NULL;
@@ -503,7 +614,40 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
 
     switch (stmt->kind) {
     case STMT_LET:
+        if (!stmt->initialized &&
+            (stmt->array_count > 0 || stmt->type == TYPE_STRUCT)) {
+            size_t k;
+            for (k = 0; k < stmt->block_slots; ++k) {
+                fprintf(out, "    li r3, 0\n");
+                fprintf(out, "    %s r3, -%zu(r31)\n", st_op,
+                        slot_offset(stmt->slot + stmt->block_slots - k - 1));
+            }
+            break;
+        }
+        /* fall through */
     case STMT_ASSIGN:
+        if (stmt->kind == STMT_ASSIGN && stmt->field != NULL) {
+            if (stmt->base_is_ptr) {
+                if (stmt->reg_name != NULL) {
+                    fprintf(out, "    mr r11, %s\n", stmt->reg_name);
+                } else {
+                    fprintf(out, "    %s r11, -%zu(r31)\n", ld_op,
+                            slot_offset(stmt->slot));
+                }
+            } else {
+                fprintf(out, "    %s r11, r31, -%zu\n", addi_op,
+                        slot_offset(stmt->slot + stmt->block_slots - 1));
+            }
+            if (stmt->field_offset > 0) {
+                fprintf(out, "    %s r11, r11, %zu\n", addi_op,
+                        stmt->field_offset);
+            }
+            emit_push(out, "r11");
+            emit_expr(out, &stmt->value);
+            emit_pop(out, "r11");
+            emit_store_r3(out, stmt->elem_size, stmt->endian, stmt->width);
+            break;
+        }
         emit_expr(out, &stmt->value);
         if (stmt->type != TYPE_PTR &&
             endian_needs_swap(stmt->endian, stmt->width)) {
@@ -535,30 +679,31 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
         break;
 
     case STMT_INDEX_SET:
-        emit_expr(out, &stmt->index);    /* byte offset */
-        emit_push(out, "r3");
-        emit_expr(out, &stmt->value);    /* value */
-        /* recover offset into r8; value in r3 */
-        fprintf(out, "    %s r8, 0(r1)\n", ld_op);
-        emit_sp_adjust(out, slot_bytes);
-        if (endian_needs_swap(stmt->endian, stmt->elem_size * 8)) {
-            emit_byte_swap(out, "r3", stmt->elem_size);
-        }
-        if (stmt->reg_name != NULL) {
-            fprintf(out, "    mr r5, %s\n", stmt->reg_name);
+        if (stmt->base_is_array) {
+            fprintf(out, "    %s r11, r31, -%zu\n", addi_op,
+                    slot_offset(stmt->slot + stmt->block_slots - 1));
+        } else if (stmt->reg_name != NULL) {
+            fprintf(out, "    mr r11, %s\n", stmt->reg_name);
         } else {
-            fprintf(out, "    %s r5, -%zu(r31)\n", ld_op, slot_offset(stmt->slot));
+            fprintf(out, "    %s r11, -%zu(r31)\n", ld_op,
+                    slot_offset(stmt->slot));
         }
-        fprintf(out, "    %s r5, r5, r8\n", add_op);
-        if (stmt->elem_size == 2) {
-            fprintf(out, "    sth r3, 0(r5)\n");
-        } else if (stmt->elem_size == 4) {
-            fprintf(out, "    stw r3, 0(r5)\n");
-        } else if (stmt->elem_size == 8 && is_64) {
-            fprintf(out, "    std r3, 0(r5)\n");
-        } else {
-            fprintf(out, "    stb r3, 0(r5)\n");
+        emit_push(out, "r11");
+        emit_expr(out, &stmt->index);
+        fprintf(out, "    mr r4, r3\n");
+        emit_pop(out, "r11");
+        if (stmt->stride > 1) {
+            fprintf(out, "    mulli r4, r4, %zu\n", stmt->stride);
         }
+        fprintf(out, "    %s r11, r11, r4\n", add_op);
+        if (stmt->field != NULL && stmt->field_offset > 0) {
+            fprintf(out, "    %s r11, r11, %zu\n", addi_op,
+                    stmt->field_offset);
+        }
+        emit_push(out, "r11");
+        emit_expr(out, &stmt->value);
+        emit_pop(out, "r11");
+        emit_store_r3(out, stmt->elem_size, stmt->endian, stmt->width);
         break;
 
     case STMT_RAW:
@@ -789,13 +934,17 @@ static int check_expr_supported(const Expr *expr, char *err, size_t err_size)
     }
     if (expr->type == TYPE_STR || expr->type == TYPE_VEC ||
         (expr->kind == EXPR_BINARY && expr->str_concat) ||
-        expr->kind == EXPR_FIELD) {
+        (expr->kind == EXPR_FIELD && expr->field_is_meta)) {
         snprintf(err, err_size, "high-level constructs are not supported by %s",
                  is_64 ? "ppc64" : "ppc32");
         return 0;
     }
     if (!is_64 &&
-        (expr->elem_size == 8 ||
+        ((expr->elem_size == 8 &&
+          (expr->kind == EXPR_INDEX || expr->kind == EXPR_ALLOC ||
+           expr->kind == EXPR_BINARY || expr->kind == EXPR_BITPACK ||
+           (expr->kind == EXPR_FIELD && !expr->field_is_meta &&
+            expr->struct_def == NULL))) ||
          (expr->width > 32 && endian_needs_swap(expr->endian, expr->width)))) {
         snprintf(err, err_size, "64-bit value is not supported by ppc32");
         return 0;
@@ -827,7 +976,9 @@ static int check_stmt_supported(const Stmt *stmt, char *err, size_t err_size)
         return 0;
     }
     if (!is_64 &&
-        (stmt->elem_size == 8 ||
+        ((stmt->elem_size == 8 &&
+          (stmt->kind == STMT_INDEX_SET ||
+           (stmt->kind == STMT_ASSIGN && stmt->field != NULL))) ||
          (stmt->width > 32 && endian_needs_swap(stmt->endian, stmt->width)))) {
         snprintf(err, err_size, "64-bit value is not supported by ppc32");
         return 0;

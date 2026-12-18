@@ -15,4 +15,4 @@
 - Publishing private data or credentials without permission.
 
 ## Enforcement & Reporting
-Maintainers (**AndresDev859674**, <https://github.com>) reserve the right to close non-compliant Pull Requests, edit or remove disruptive comments, and restrict participation for repeated or severe violations.
+Maintainers (**AndresDev859674**, <https://github.com/AndresDev859674>) reserve the right to close non-compliant Pull Requests, edit or remove disruptive comments, and restrict participation for repeated or severe violations.

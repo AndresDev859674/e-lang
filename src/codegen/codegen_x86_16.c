@@ -75,11 +75,15 @@ static int check_expr(const Expr *expr, char *err, size_t err_size)
     }
     if (expr->type == TYPE_STR || expr->type == TYPE_VEC ||
         (expr->kind == EXPR_BINARY && expr->str_concat) ||
-        expr->kind == EXPR_FIELD) {
+        (expr->kind == EXPR_FIELD && expr->field_is_meta)) {
         snprintf(err, err_size, "str, vec<T> and .ptr/.len are not supported by x86_16");
         return 0;
     }
-    if (expr->elem_size > 2 ||
+    if ((expr->elem_size > 2 &&
+         (expr->kind == EXPR_INDEX || expr->kind == EXPR_ALLOC ||
+          expr->kind == EXPR_BINARY || expr->kind == EXPR_BITPACK ||
+          (expr->kind == EXPR_FIELD && !expr->field_is_meta &&
+           expr->struct_def == NULL))) ||
         (expr->width > 16 && endian_needs_swap(expr->endian, expr->width))) {
         snprintf(err, err_size, "value wider than 16 bits is not supported by x86_16");
         return 0;
@@ -106,7 +110,10 @@ static int check_stmt(const Stmt *stmt, char *err, size_t err_size)
         return 1;
     }
     if (stmt->type == TYPE_STR || stmt->type == TYPE_VEC ||
-        stmt->kind == STMT_VEC_PUSH || stmt->elem_size > 2 ||
+        stmt->kind == STMT_VEC_PUSH ||
+        (((stmt->kind == STMT_INDEX_SET ||
+           (stmt->kind == STMT_ASSIGN && stmt->field != NULL))) &&
+         stmt->elem_size > 2) ||
         (stmt->width > 16 && endian_needs_swap(stmt->endian, stmt->width))) {
         snprintf(err, err_size, "high-level or 32/64-bit construct is not supported by x86_16");
         return 0;
@@ -144,6 +151,112 @@ static void emit_byte_swap(FILE *out, const char *reg)
 static void emit_expr(FILE *out, const Expr *expr, const char *reg);
 static void emit_branch_false(FILE *out, const Expr *cond, const char *label);
 
+static int expr_is_aggregate(const Expr *expr)
+{
+    return expr->array_count > 0 || expr->type == TYPE_STRUCT;
+}
+
+/* Aggregate address into bx, then copied to dest. Slots are 16-bit words. */
+static void emit_aggregate_addr(FILE *out, const Expr *expr, const char *dest)
+{
+    if (expr->kind == EXPR_IDENT) {
+        if (expr->reg_name != NULL) {
+            fprintf(out, "    mov bx, %s\n", expr->reg_name);
+        } else {
+            fprintf(out, "    mov bx, bp\n");
+            fprintf(out, "    sub bx, %zu\n",
+                    slot_offset(expr->slot + expr->block_slots - 1));
+        }
+    } else if (expr->kind == EXPR_INDEX) {
+        if (expr->reg_name != NULL) {
+            fprintf(out, "    mov bx, %s\n", expr->reg_name);
+        } else if (expr->base_is_array) {
+            fprintf(out, "    mov bx, bp\n");
+            fprintf(out, "    sub bx, %zu\n",
+                    slot_offset(expr->slot + expr->block_slots - 1));
+        } else {
+            fprintf(out, "    mov bx, [bp-%zu]\n", slot_offset(expr->slot));
+        }
+        fprintf(out, "    push bx\n");
+        emit_expr(out, expr->sub, "di");
+        if (expr->stride > 1) {
+            fprintf(out, "    mov ax, di\n");
+            fprintf(out, "    mov dx, %zu\n", expr->stride);
+            fprintf(out, "    imul dx\n");
+            fprintf(out, "    mov di, ax\n");
+        }
+        fprintf(out, "    pop bx\n");
+        fprintf(out, "    add bx, di\n");
+    } else if (expr->kind == EXPR_FIELD) {
+        if (expr->sub != NULL) {
+            if (expr->reg_name != NULL) {
+                fprintf(out, "    mov bx, %s\n", expr->reg_name);
+            } else if (expr->base_is_array) {
+                fprintf(out, "    mov bx, bp\n");
+                fprintf(out, "    sub bx, %zu\n",
+                        slot_offset(expr->slot + expr->block_slots - 1));
+            } else {
+                fprintf(out, "    mov bx, [bp-%zu]\n", slot_offset(expr->slot));
+            }
+            fprintf(out, "    push bx\n");
+            emit_expr(out, expr->sub, "di");
+            if (expr->stride > 1) {
+                fprintf(out, "    mov ax, di\n");
+                fprintf(out, "    mov dx, %zu\n", expr->stride);
+                fprintf(out, "    imul dx\n");
+                fprintf(out, "    mov di, ax\n");
+            }
+            fprintf(out, "    pop bx\n");
+            fprintf(out, "    add bx, di\n");
+        } else if (expr->base_is_ptr) {
+            if (expr->reg_name != NULL) {
+                fprintf(out, "    mov bx, %s\n", expr->reg_name);
+            } else {
+                fprintf(out, "    mov bx, [bp-%zu]\n", slot_offset(expr->slot));
+            }
+        } else {
+            fprintf(out, "    mov bx, bp\n");
+            fprintf(out, "    sub bx, %zu\n",
+                    slot_offset(expr->slot + expr->block_slots - 1));
+        }
+        if (expr->field_offset > 0) {
+            fprintf(out, "    add bx, %zu\n", expr->field_offset);
+        }
+    }
+    if (strcmp(dest, "bx") != 0) {
+        fprintf(out, "    mov %s, bx\n", dest);
+    }
+}
+
+static void emit_load_addr(FILE *out, const char *reg, int bytes,
+                           int endian, int width)
+{
+    if (bytes == 1) {
+        fprintf(out, "    xor ax, ax\n");
+        fprintf(out, "    mov al, [bx]\n");
+    } else {
+        fprintf(out, "    mov ax, [bx]\n");
+    }
+    if (endian_needs_swap(endian, width)) {
+        fprintf(out, "    rol ax, 8\n");
+    }
+    if (strcmp(reg, "ax") != 0) {
+        fprintf(out, "    mov %s, ax\n", reg);
+    }
+}
+
+static void emit_store_ax(FILE *out, int bytes, int endian, int width)
+{
+    if (endian_needs_swap(endian, width)) {
+        fprintf(out, "    rol ax, 8\n");
+    }
+    if (bytes == 1) {
+        fprintf(out, "    mov [bx], al\n");
+    } else {
+        fprintf(out, "    mov [bx], ax\n");
+    }
+}
+
 static void emit_load(FILE *out, const Expr *expr, const char *reg)
 {
     if (expr->reg_name != NULL) {
@@ -170,32 +283,26 @@ static void emit_expr(FILE *out, const Expr *expr, const char *reg)
         break;
 
     case EXPR_IDENT:
+        if (expr_is_aggregate(expr)) {
+            emit_aggregate_addr(out, expr, reg);
+            break;
+        }
+        emit_load(out, expr, reg);
+        break;
+
     case EXPR_MOVE:
         emit_load(out, expr, reg);
         break;
 
     case EXPR_INDEX:
-        if (expr->reg_name != NULL) {
-            fprintf(out, "    push %s\n", expr->reg_name);
-        }
-        emit_expr(out, expr->sub, "dx");       /* byte index */
-        if (expr->reg_name != NULL) {
-            fprintf(out, "    pop bx\n");
-        } else {
-            fprintf(out, "    mov bx, [bp-%zu]\n", slot_offset(expr->slot));
-        }
-        fprintf(out, "    add bx, dx\n");
-        if (expr->elem_size == 2) {
-            fprintf(out, "    mov ax, [bx]\n");
-            if (endian_needs_swap(expr->endian, 16)) {
-                emit_byte_swap(out, "ax");
+        emit_aggregate_addr(out, expr, "bx");
+        if (expr->type == TYPE_STRUCT) {
+            if (strcmp(reg, "bx") != 0) {
+                fprintf(out, "    mov %s, bx\n", reg);
             }
         } else {
-            fprintf(out, "    xor ax, ax\n");
-            fprintf(out, "    mov al, [bx]\n");
-        }
-        if (strcmp(reg, "ax") != 0) {
-            fprintf(out, "    mov %s, ax\n", reg);
+            emit_load_addr(out, reg, expr->elem_size, expr->endian,
+                           expr->elem_size * 8);
         }
         break;
 
@@ -301,6 +408,13 @@ static void emit_expr(FILE *out, const Expr *expr, const char *reg)
         }
         break;
 
+    case EXPR_SIZEOF:
+        fprintf(out, "    mov ax, %u\n", (unsigned int)expr->type_size);
+        if (strcmp(reg, "ax") != 0) {
+            fprintf(out, "    mov %s, ax\n", reg);
+        }
+        break;
+
     case EXPR_BITPACK: {
         const BitStruct *layout = expr->layout;
         size_t value_index = 0;
@@ -345,10 +459,22 @@ static void emit_expr(FILE *out, const Expr *expr, const char *reg)
     }
 
     case EXPR_FIELD:
-        fprintf(out, "    mov ax, [bp-%zu]\n", slot_offset(expr->slot));
-        fprintf(out, "    mov ax, [ax]\n");
-        if (strcmp(reg, "ax") != 0) {
-            fprintf(out, "    mov %s, ax\n", reg);
+        if (expr->field_is_meta) {
+            fprintf(out, "    mov ax, [bp-%zu]\n", slot_offset(expr->slot));
+            fprintf(out, "    mov ax, [ax]\n");
+            if (strcmp(reg, "ax") != 0) {
+                fprintf(out, "    mov %s, ax\n", reg);
+            }
+            break;
+        }
+        emit_aggregate_addr(out, expr, "bx");
+        if (expr->type == TYPE_STRUCT || expr->array_count > 0) {
+            if (strcmp(reg, "bx") != 0) {
+                fprintf(out, "    mov %s, bx\n", reg);
+            }
+        } else {
+            emit_load_addr(out, reg, (int)expr->elem_size, expr->endian,
+                           expr->width);
         }
         break;
 
@@ -433,7 +559,38 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
 
     switch (stmt->kind) {
     case STMT_LET:
+        if (!stmt->initialized &&
+            (stmt->array_count > 0 || stmt->type == TYPE_STRUCT)) {
+            size_t k;
+            for (k = 0; k < stmt->block_slots; ++k) {
+                fprintf(out, "    mov word [bp-%zu], 0\n",
+                        slot_offset(stmt->slot + stmt->block_slots - k - 1));
+            }
+            break;
+        }
+        /* fall through */
     case STMT_ASSIGN:
+        if (stmt->kind == STMT_ASSIGN && stmt->field != NULL) {
+            if (stmt->base_is_ptr) {
+                if (stmt->reg_name != NULL) {
+                    fprintf(out, "    mov bx, %s\n", stmt->reg_name);
+                } else {
+                    fprintf(out, "    mov bx, [bp-%zu]\n", slot_offset(stmt->slot));
+                }
+            } else {
+                fprintf(out, "    mov bx, bp\n");
+                fprintf(out, "    sub bx, %zu\n",
+                        slot_offset(stmt->slot + stmt->block_slots - 1));
+            }
+            if (stmt->field_offset > 0) {
+                fprintf(out, "    add bx, %zu\n", stmt->field_offset);
+            }
+            fprintf(out, "    push bx\n");
+            emit_expr(out, &stmt->value, "ax");
+            fprintf(out, "    pop bx\n");
+            emit_store_ax(out, stmt->elem_size, stmt->endian, stmt->width);
+            break;
+        }
         emit_expr(out, &stmt->value, "ax");
         if (stmt->type != TYPE_PTR &&
             endian_needs_swap(stmt->endian, stmt->width)) {
@@ -464,27 +621,32 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
         break;
 
     case STMT_INDEX_SET:
-        if (stmt->reg_name != NULL) {
-            fprintf(out, "    push %s\n", stmt->reg_name);
-        }
-        emit_expr(out, &stmt->index, "dx");
-        fprintf(out, "    push dx\n");
-        emit_expr(out, &stmt->value, "ax");
-        if (endian_needs_swap(stmt->endian, stmt->elem_size * 8)) {
-            emit_byte_swap(out, "ax");
-        }
-        fprintf(out, "    pop dx\n");
-        if (stmt->reg_name != NULL) {
-            fprintf(out, "    pop bx\n");
+        if (stmt->base_is_array) {
+            fprintf(out, "    mov bx, bp\n");
+            fprintf(out, "    sub bx, %zu\n",
+                    slot_offset(stmt->slot + stmt->block_slots - 1));
+        } else if (stmt->reg_name != NULL) {
+            fprintf(out, "    mov bx, %s\n", stmt->reg_name);
         } else {
             fprintf(out, "    mov bx, [bp-%zu]\n", slot_offset(stmt->slot));
         }
-        fprintf(out, "    add bx, dx\n");
-        if (stmt->elem_size == 2) {
-            fprintf(out, "    mov [bx], ax\n");
-        } else {
-            fprintf(out, "    mov [bx], al\n");
+        fprintf(out, "    push bx\n");
+        emit_expr(out, &stmt->index, "di");
+        if (stmt->stride > 1) {
+            fprintf(out, "    mov ax, di\n");
+            fprintf(out, "    mov dx, %zu\n", stmt->stride);
+            fprintf(out, "    imul dx\n");
+            fprintf(out, "    mov di, ax\n");
         }
+        fprintf(out, "    pop bx\n");
+        fprintf(out, "    add bx, di\n");
+        if (stmt->field != NULL && stmt->field_offset > 0) {
+            fprintf(out, "    add bx, %zu\n", stmt->field_offset);
+        }
+        fprintf(out, "    push bx\n");
+        emit_expr(out, &stmt->value, "ax");
+        fprintf(out, "    pop bx\n");
+        emit_store_ax(out, stmt->elem_size, stmt->endian, stmt->width);
         break;
 
     case STMT_RAW:

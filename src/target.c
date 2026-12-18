@@ -158,3 +158,21 @@ int target_valid_register(const EssTarget *target, const char *name)
     }
     return 0;
 }
+
+int target_slot_bytes(const EssTarget *target)
+{
+    if (target == NULL) {
+        return 8;
+    }
+    switch (target->id) {
+    case ESS_TARGET_X86_16:
+        return 2;
+    case ESS_TARGET_X86_32:
+    case ESS_TARGET_WIN32:
+    case ESS_TARGET_MIPS32:
+    case ESS_TARGET_PPC32:
+        return 4;
+    default:
+        return 8;
+    }
+}

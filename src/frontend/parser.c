@@ -68,7 +68,7 @@ static void free_expr(Expr *expr)
     if (expr->kind == EXPR_IDENT || expr->kind == EXPR_INDEX ||
         expr->kind == EXPR_MOVE || expr->kind == EXPR_BITPACK ||
         expr->kind == EXPR_FIELD || expr->kind == EXPR_BUILTIN ||
-        expr->kind == EXPR_CALL) {
+        expr->kind == EXPR_CALL || expr->kind == EXPR_SIZEOF) {
         free(expr->name);
     }
 }
@@ -78,6 +78,8 @@ static void free_stmt_content(Stmt *stmt)
     size_t i;
     free(stmt->name);
     free(stmt->reg_name);
+    free(stmt->type_name);
+    free(stmt->field);
     free_expr(&stmt->value);
     free_expr(&stmt->index);
     free_expr(&stmt->cond);
@@ -118,72 +120,62 @@ static int expect(Parser *p, TokenKind kind, const char *what, const Token **out
     return 1;
 }
 
-static int parse_type_full(Parser *p, EssType *out_type, int *out_width,
-                           int *out_endian, int *out_elem_type,
-                           int *out_elem_width)
+static int parse_type_spec(Parser *p, TypeSpec *out)
 {
     const Token *token = peek(p);
-    EssType inner;
-    int width;
-    int endian = ENDIAN_DEFAULT;
-    int inner_elem_type = TYPE_INVALID;
-    int inner_elem_width = 0;
+    TypeSpec inner;
 
-    *out_elem_type = TYPE_INVALID;
-    *out_elem_width = 0;
+    memset(out, 0, sizeof(*out));
+    out->endian = ENDIAN_DEFAULT;
+    out->elem_type = TYPE_INVALID;
 
     if (token->kind != TOK_IDENT) {
         set_error(p, "line %d: expected type", token->line);
         return 0;
     }
     if (strcmp(token->text, "str") == 0) {
-        *out_type = TYPE_STR;
-        *out_width = 8;
-        *out_endian = ENDIAN_DEFAULT;
+        out->type = TYPE_STR;
+        out->width = 8;
         ++p->pos;
-        return 1;
+        goto suffix;
     }
     if (strcmp(token->text, "u8") == 0 || strcmp(token->text, "u16") == 0 ||
         strcmp(token->text, "u64") == 0) {
-        width = token->text[1] == '8' ? 8 : (token->text[1] == '1' ? 16 : 64);
-        *out_type = width == 8 ? TYPE_U8 : (width == 16 ? TYPE_U16 : TYPE_U64);
-        *out_width = width;
-        *out_endian = endian;
+        out->width = token->text[1] == '8' ? 8 : (token->text[1] == '1' ? 16 : 64);
+        out->type = out->width == 8 ? TYPE_U8
+                  : (out->width == 16 ? TYPE_U16 : TYPE_U64);
         ++p->pos;
-        return 1;
+        goto suffix;
     }
     if ((token->text[0] == 'b' || token->text[0] == 'l') &&
         token->text[1] == 'e' && token->text[2] == '_') {
         const char *digits = token->text + 3;
         if (strcmp(digits, "u16") == 0) {
-            width = 16;
-            *out_type = TYPE_U16;
+            out->width = 16;
+            out->type = TYPE_U16;
         } else if (strcmp(digits, "u32") == 0) {
-            width = 32;
-            *out_type = TYPE_UINT;
+            out->width = 32;
+            out->type = TYPE_UINT;
         } else if (strcmp(digits, "u64") == 0) {
-            width = 64;
-            *out_type = TYPE_U64;
+            out->width = 64;
+            out->type = TYPE_U64;
         } else {
             set_error(p, "line %d: unknown type '%s'", token->line, token->text);
             return 0;
         }
-        *out_width = width;
-        *out_endian = token->text[0] == 'b' ? ENDIAN_BIG : ENDIAN_LITTLE;
+        out->endian = token->text[0] == 'b' ? ENDIAN_BIG : ENDIAN_LITTLE;
         ++p->pos;
-        return 1;
+        goto suffix;
     }
     if (token->text[0] == 'u' && isdigit((unsigned char)token->text[1])) {
-        width = atoi(token->text + 1);
-        if (width < 1 || width > 64) {
+        out->width = atoi(token->text + 1);
+        if (out->width < 1 || out->width > 64) {
             set_error(p, "line %d: width must be 1..64", token->line);
             return 0;
         }
-        *out_type = TYPE_UINT;
-        *out_width = width;
-        *out_endian = endian;
+        out->type = TYPE_UINT;
         ++p->pos;
-        return 1;
+        goto suffix;
     }
     if (strcmp(token->text, "bin") == 0) {
         const Token *size;
@@ -193,76 +185,107 @@ static int parse_type_full(Parser *p, EssType *out_type, int *out_width,
             !expect(p, TOK_GT, "'>'", NULL)) {
             return 0;
         }
-        width = (int)size->int_value;
-        if (width < 1 || width > 64) {
+        out->width = (int)size->int_value;
+        if (out->width < 1 || out->width > 64) {
             set_error(p, "line %d: width must be 1..64", token->line);
             return 0;
         }
-        *out_type = TYPE_BIN;
-        *out_width = width;
-        *out_endian = endian;
-        return 1;
+        out->type = TYPE_BIN;
+        goto suffix;
     }
     if (strcmp(token->text, "ptr") == 0) {
         ++p->pos;
-        if (!expect(p, TOK_LT, "'<'", NULL)) {
+        if (!expect(p, TOK_LT, "'<'", NULL) || !parse_type_spec(p, &inner)) {
             return 0;
         }
-        if (!parse_type_full(p, &inner, &width, &endian, &inner_elem_type,
-                             &inner_elem_width)) {
+        if (inner.array_count != 0) {
+            set_error(p, "line %d: pointer target cannot be an array", token->line);
+            free(inner.struct_name);
             return 0;
         }
-        if ((inner != TYPE_U8 && inner != TYPE_U16 && inner != TYPE_UINT &&
-             inner != TYPE_U64) ||
-            (width != 8 && width != 16 && width != 32 && width != 64)) {
-            set_error(p, "line %d: pointer target must be u8/u16/u32/u64", token->line);
+        if (inner.type == TYPE_STRUCT) {
+            out->type = TYPE_PTR;
+            out->width = 64;
+            out->struct_name = inner.struct_name;
+            inner.struct_name = NULL;
+        } else if ((inner.type == TYPE_U8 || inner.type == TYPE_U16 ||
+                    inner.type == TYPE_UINT || inner.type == TYPE_U64) &&
+                   (inner.width == 8 || inner.width == 16 ||
+                    inner.width == 32 || inner.width == 64)) {
+            out->type = TYPE_PTR;
+            out->width = inner.width;
+            out->endian = inner.endian;
+        } else {
+            set_error(p, "line %d: pointer target must be u8/u16/u32/u64 or a struct",
+                      token->line);
+            free(inner.struct_name);
             return 0;
         }
         if (!expect(p, TOK_GT, "'>'", NULL)) {
+            free(out->struct_name);
+            out->struct_name = NULL;
             return 0;
         }
-        *out_type = TYPE_PTR;
-        *out_width = width;
-        *out_endian = endian;
-        return 1;
+        goto suffix;
     }
     if (strcmp(token->text, "vec") == 0) {
         ++p->pos;
-        if (!expect(p, TOK_LT, "'<'", NULL)) {
+        if (!expect(p, TOK_LT, "'<'", NULL) || !parse_type_spec(p, &inner)) {
             return 0;
         }
-        if (!parse_type_full(p, &inner, &width, &endian, &inner_elem_type,
-                             &inner_elem_width)) {
-            return 0;
-        }
-        if ((inner != TYPE_U8 && inner != TYPE_U16 && inner != TYPE_UINT &&
-             inner != TYPE_U64) ||
-            (width != 8 && width != 16 && width != 32 && width != 64)) {
+        if (inner.array_count != 0 || inner.type == TYPE_STRUCT ||
+            !((inner.type == TYPE_U8 || inner.type == TYPE_U16 ||
+               inner.type == TYPE_UINT || inner.type == TYPE_U64) &&
+              (inner.width == 8 || inner.width == 16 ||
+               inner.width == 32 || inner.width == 64))) {
             set_error(p, "line %d: vec<T> element must be u8/u16/u32/u64",
                       token->line);
+            free(inner.struct_name);
             return 0;
         }
         if (!expect(p, TOK_GT, "'>'", NULL)) {
             return 0;
         }
-        *out_type = TYPE_VEC;
-        *out_width = 8;
-        *out_endian = ENDIAN_DEFAULT;
-        *out_elem_type = (int)inner;
-        *out_elem_width = width;
-        return 1;
+        out->type = TYPE_VEC;
+        out->width = 8;
+        out->endian = ENDIAN_DEFAULT;
+        out->elem_type = (int)inner.type;
+        out->elem_width = inner.width;
+        goto suffix;
     }
-    set_error(p, "line %d: unknown type '%s'", token->line, token->text);
-    return 0;
-}
 
-static int parse_type(Parser *p, EssType *out_type, int *out_width,
-                      int *out_endian)
-{
-    int elem_type;
-    int elem_width;
-    return parse_type_full(p, out_type, out_width, out_endian,
-                           &elem_type, &elem_width);
+    /* An identifier that is not a builtin scalar names a struct. The analyzer
+     * resolves it against the top-level declarations. */
+    out->type = TYPE_STRUCT;
+    out->struct_name = ess_strndup(token->text, strlen(token->text));
+    ++p->pos;
+
+suffix:
+    if (peek(p)->kind == TOK_LBRACKET) {
+        const Token *count;
+        ++p->pos;
+        if (!expect(p, TOK_INT, "array length", &count) ||
+            !expect(p, TOK_RBRACKET, "']'", NULL)) {
+            free(out->struct_name);
+            out->struct_name = NULL;
+            return 0;
+        }
+        if (count->int_value <= 0) {
+            set_error(p, "line %d: array length must be positive", token->line);
+            free(out->struct_name);
+            out->struct_name = NULL;
+            return 0;
+        }
+        out->array_count = (size_t)count->int_value;
+        if (peek(p)->kind == TOK_LBRACKET) {
+            set_error(p, "line %d: multi-dimensional arrays are not supported",
+                      token->line);
+            free(out->struct_name);
+            out->struct_name = NULL;
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static int add_pack_item(Expr *expr, Expr *item)
@@ -375,6 +398,32 @@ static int parse_primary(Parser *p, Expr *out)
         return 1;
     }
     if (token->kind == TOK_IDENT) {
+        if (strcmp(token->text, "sizeof") == 0 && p->pos + 1 < p->count &&
+            p->tokens[p->pos + 1].kind == TOK_LPAREN) {
+            out->kind = EXPR_SIZEOF;
+            ++p->pos;
+            if (!expect(p, TOK_LPAREN, "'(' after 'sizeof'", NULL)) {
+                return 0;
+            }
+            if (peek(p)->kind == TOK_IDENT && p->pos + 1 < p->count &&
+                p->tokens[p->pos + 1].kind == TOK_RPAREN) {
+                out->name = ess_strndup(peek(p)->text, strlen(peek(p)->text));
+                ++p->pos;
+            } else {
+                sub = (Expr *)ess_malloc(sizeof(*sub));
+                if (!parse_expr(p, sub)) {
+                    free_expr(sub);
+                    free(sub);
+                    return 0;
+                }
+                out->sub = sub;
+            }
+            if (!expect(p, TOK_RPAREN, "')' after sizeof", NULL)) {
+                free_expr(out);
+                return 0;
+            }
+            return 1;
+        }
         if (strcmp(token->text, "alloc") == 0 && p->pos + 1 < p->count &&
             p->tokens[p->pos + 1].kind == TOK_LPAREN) {
             out->kind = EXPR_ALLOC;
@@ -475,11 +524,8 @@ static int parse_primary(Parser *p, Expr *out)
                 free_expr(out);
                 return 0;
             }
-            if (out->kind == EXPR_INDEX) {
-                set_error(p, "line %d: field access on an indexed value", token->line);
-                free_expr(out);
-                return 0;
-            }
+            /* Keep `sub` when the base was indexed: pts[1].x becomes FIELD
+             * with name=pts, sub=index and field=x. */
             out->kind = EXPR_FIELD;
             out->field = ess_strndup(field_name->text, strlen(field_name->text));
         }
@@ -1067,6 +1113,7 @@ static int parse_stmt(Parser *p, Stmt *out)
     if (token->kind == TOK_LET || token->kind == TOK_REG) {
         int is_reg = token->kind == TOK_REG;
         const Token *var;
+        TypeSpec spec;
         ++p->pos;
         if (is_reg && !expect(p, TOK_IDENT, "register name", &name)) {
             return 0;
@@ -1079,11 +1126,31 @@ static int parse_stmt(Parser *p, Stmt *out)
         if (is_reg) {
             out->reg_name = ess_strndup(name->text, strlen(name->text));
         }
-        if (!expect(p, TOK_COLON, "':'", NULL) ||
-            !parse_type_full(p, &out->type, &out->width, &out->endian,
-                             &out->elem_type, &out->elem_width) ||
-            !expect(p, TOK_EQ, "'='", NULL) || !parse_expr(p, &out->value) ||
-            !expect(p, TOK_SEMI, "';'", NULL)) {
+        if (!expect(p, TOK_COLON, "':'", NULL) || !parse_type_spec(p, &spec)) {
+            goto stmt_error;
+        }
+        out->type = spec.type;
+        out->width = spec.width;
+        out->endian = spec.endian;
+        out->elem_type = spec.elem_type;
+        out->elem_width = spec.elem_width;
+        out->type_name = spec.struct_name;
+        out->array_count = spec.array_count;
+        if (peek(p)->kind == TOK_EQ) {
+            ++p->pos;
+            if (!parse_expr(p, &out->value)) {
+                goto stmt_error;
+            }
+            out->initialized = 1;
+        } else if (!is_reg && (out->array_count > 0 ||
+                               out->type == TYPE_STRUCT)) {
+            /* Aggregates may be declared without an initializer; the backend
+             * zero-fills their storage. */
+        } else {
+            set_error(p, "line %d: expected '='", peek(p)->line);
+            goto stmt_error;
+        }
+        if (!expect(p, TOK_SEMI, "';'", NULL)) {
             goto stmt_error;
         }
         return 1;
@@ -1277,19 +1344,26 @@ static int parse_stmt(Parser *p, Stmt *out)
         out->name = ess_strndup(token->text, strlen(token->text));
         ++p->pos;
         if (peek(p)->kind == TOK_DOT) {
-            const Token *method;
+            const Token *member;
             ++p->pos;
-            if (!expect(p, TOK_IDENT, "method name after '.'", &method)) {
+            if (!expect(p, TOK_IDENT, "field or method name after '.'", &member)) {
                 goto stmt_error;
             }
-            if (strcmp(method->text, "push") != 0) {
-                set_error(p, "line %d: unknown method '.%s'", method->line, method->text);
-                goto stmt_error;
+            if (strcmp(member->text, "push") == 0 &&
+                peek(p)->kind == TOK_LPAREN) {
+                out->kind = STMT_VEC_PUSH;
+                if (!expect(p, TOK_LPAREN, "'(' after '.push'", NULL) ||
+                    !parse_expr(p, &out->value) ||
+                    !expect(p, TOK_RPAREN, "')'", NULL) ||
+                    !expect(p, TOK_SEMI, "';'", NULL)) {
+                    goto stmt_error;
+                }
+                return 1;
             }
-            out->kind = STMT_VEC_PUSH;
-            if (!expect(p, TOK_LPAREN, "'(' after '.push'", NULL) ||
+            out->kind = STMT_ASSIGN;
+            out->field = ess_strndup(member->text, strlen(member->text));
+            if (!expect(p, TOK_EQ, "'='", NULL) ||
                 !parse_expr(p, &out->value) ||
-                !expect(p, TOK_RPAREN, "')'", NULL) ||
                 !expect(p, TOK_SEMI, "';'", NULL)) {
                 goto stmt_error;
             }
@@ -1319,8 +1393,21 @@ static int parse_stmt(Parser *p, Stmt *out)
         if (peek(p)->kind == TOK_LBRACKET) {
             out->kind = STMT_INDEX_SET;
             ++p->pos;
-            if (!parse_expr(p, &out->index) || !expect(p, TOK_RBRACKET, "']'", NULL) ||
-                !expect(p, TOK_EQ, "'='", NULL) || !parse_expr(p, &out->value) ||
+            if (!parse_expr(p, &out->index) ||
+                !expect(p, TOK_RBRACKET, "']'", NULL)) {
+                goto stmt_error;
+            }
+            if (peek(p)->kind == TOK_DOT) {
+                const Token *field_name;
+                ++p->pos;
+                if (!expect(p, TOK_IDENT, "field name after '.'", &field_name)) {
+                    goto stmt_error;
+                }
+                out->field = ess_strndup(field_name->text,
+                                         strlen(field_name->text));
+            }
+            if (!expect(p, TOK_EQ, "'='", NULL) ||
+                !parse_expr(p, &out->value) ||
                 !expect(p, TOK_SEMI, "';'", NULL)) {
                 goto stmt_error;
             }
@@ -1351,10 +1438,6 @@ static int parse_function(Parser *p, int mode)
     Function function;
     const Token *name;
     size_t i;
-    int width;
-    int endian;
-    int elem_type;
-    int elem_width;
 
     memset(&function, 0, sizeof(function));
     function.mode = mode;
@@ -1370,17 +1453,22 @@ static int parse_function(Parser *p, int mode)
     while (peek(p)->kind != TOK_RPAREN) {
         Param param;
         const Token *param_name;
+        TypeSpec spec;
         memset(&param, 0, sizeof(param));
         if (!expect(p, TOK_IDENT, "parameter name", &param_name)) {
             goto function_error;
         }
         param.name = ess_strndup(param_name->text, strlen(param_name->text));
         if (!expect(p, TOK_COLON, "':' after parameter name", NULL) ||
-            !parse_type_full(p, &param.type, &param.width, &param.endian,
-                             &elem_type, &elem_width)) {
+            !parse_type_spec(p, &spec)) {
             free(param.name);
             goto function_error;
         }
+        param.type = spec.type;
+        param.width = spec.width;
+        param.endian = spec.endian;
+        param.struct_name = spec.struct_name;
+        param.array_count = spec.array_count;
         ast_add_param(&function, param);
         if (peek(p)->kind == TOK_COMMA) {
             ++p->pos;
@@ -1396,13 +1484,16 @@ static int parse_function(Parser *p, int mode)
     function.return_width = 64;
     function.return_endian = ENDIAN_DEFAULT;
     if (peek(p)->kind == TOK_ARROW) {
+        TypeSpec spec;
         ++p->pos;
-        if (!parse_type_full(p, &function.return_type, &width, &endian,
-                             &elem_type, &elem_width)) {
+        if (!parse_type_spec(p, &spec)) {
             goto function_error;
         }
-        function.return_width = width;
-        function.return_endian = endian;
+        function.return_type = spec.type;
+        function.return_width = spec.width;
+        function.return_endian = spec.endian;
+        function.return_struct_name = spec.struct_name;
+        function.return_array_count = spec.array_count;
     }
     if (function.return_type == TYPE_INVALID) {
         goto function_error;
@@ -1428,8 +1519,10 @@ static int parse_function(Parser *p, int mode)
 function_error:
     for (i = 0; i < function.param_count; ++i) {
         free(function.params[i].name);
+        free(function.params[i].struct_name);
     }
     free(function.params);
+    free(function.return_struct_name);
     for (i = 0; i < function.body_count; ++i) {
         free_stmt_content(&function.body[i]);
     }
@@ -1473,21 +1566,22 @@ static int parse_bitstruct(Parser *p, int endian)
             field.is_pad = 1;
             field.width = (int)size->int_value;
         } else {
-            int width;
-            int field_endian;
-            EssType field_type;
-            if (!parse_type(p, &field_type, &width, &field_endian) ||
+            TypeSpec spec;
+            if (!parse_type_spec(p, &spec) ||
                 !expect(p, TOK_SEMI, "';'", NULL)) {
                 free(field.name);
                 goto field_error;
             }
-            if (field_type == TYPE_STR || field_type == TYPE_VEC) {
-                set_error(p, "line %d: high-level types are not allowed in bitstruct",
+            if (spec.type == TYPE_STR || spec.type == TYPE_VEC ||
+                spec.type == TYPE_STRUCT || spec.array_count != 0) {
+                set_error(p, "line %d: bitstruct fields must be scalar types",
                           field_name->line);
+                free(spec.struct_name);
                 free(field.name);
                 goto field_error;
             }
-            field.width = width;
+            field.width = spec.width;
+            free(spec.struct_name);
         }
         if (field.width < 1 || field.width > 64) {
             set_error(p, "line %d: width must be 1..64", field_name->line);
@@ -1541,6 +1635,68 @@ static int parse_endian_attribute(Parser *p, int *out_endian)
 }
 
 
+static int parse_struct(Parser *p)
+{
+    StructDef def;
+    const Token *name;
+
+    memset(&def, 0, sizeof(def));
+    ++p->pos; /* 'struct' */
+    if (!expect(p, TOK_IDENT, "struct name", &name)) {
+        return 0;
+    }
+    def.name = ess_strndup(name->text, strlen(name->text));
+    if (!expect(p, TOK_LBRACE, "'{'", NULL)) {
+        free(def.name);
+        return 0;
+    }
+    while (peek(p)->kind != TOK_RBRACE) {
+        StructField field;
+        TypeSpec spec;
+        const Token *field_name;
+
+        memset(&field, 0, sizeof(field));
+        if (peek(p)->kind == TOK_EOF ||
+            !expect(p, TOK_IDENT, "field name", &field_name) ||
+            !expect(p, TOK_COLON, "':'", NULL)) {
+            goto struct_error;
+        }
+        field.name = ess_strndup(field_name->text, strlen(field_name->text));
+        if (!parse_type_spec(p, &spec)) {
+            free(field.name);
+            goto struct_error;
+        }
+        field.type = spec.type;
+        field.width = spec.width;
+        field.endian = spec.endian;
+        field.elem_type = spec.elem_type;
+        field.elem_width = spec.elem_width;
+        field.struct_name = spec.struct_name;
+        field.array_count = spec.array_count;
+        if (peek(p)->kind == TOK_COMMA || peek(p)->kind == TOK_SEMI) {
+            ++p->pos;
+        }
+        def.fields = (StructField *)ess_realloc(
+            def.fields, (def.field_count + 1) * sizeof(*def.fields));
+        def.fields[def.field_count++] = field;
+    }
+    ++p->pos; /* '}' */
+    ast_add_struct(p->program, def);
+    return 1;
+
+struct_error:
+    {
+        size_t i;
+        for (i = 0; i < def.field_count; ++i) {
+            free(def.fields[i].name);
+            free(def.fields[i].struct_name);
+        }
+        free(def.fields);
+        free(def.name);
+    }
+    return 0;
+}
+
 static int parse_unit(Parser *parser)
 {
     while (peek(parser)->kind != TOK_EOF) {
@@ -1592,6 +1748,11 @@ static int parse_unit(Parser *parser)
         } else if (peek(parser)->kind == TOK_IDENT &&
                    strcmp(peek(parser)->text, "bitstruct") == 0) {
             if (!parse_bitstruct(parser, ENDIAN_DEFAULT)) {
+                return 0;
+            }
+        } else if (peek(parser)->kind == TOK_IDENT &&
+                   strcmp(peek(parser)->text, "struct") == 0) {
+            if (!parse_struct(parser)) {
                 return 0;
             }
         } else {

@@ -22,7 +22,7 @@ VM_OBJECTS := $(BUILD_DIR)/vm/essvm.o $(BUILD_DIR)/vm/vm.o \
 
 .PHONY: all clean test bootstrap advanced test-advanced test-endian \
         test-targets test-cross test-x86-16 test-arm32 test-riscv64 \
-        test-apps test-comments test-use test-build-sys test-tools test-mips-ppc test-win32 test-win64 test-mips-ppc-asm
+        test-apps test-comments test-use test-build-sys test-tools test-structs-cross test-mips-ppc test-win32 test-win64 test-mips-ppc-asm
 
 all: $(TARGET) $(VM_TARGET)
 
@@ -247,6 +247,11 @@ test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments test-use test-bui
 	  actual="$$($(BUILD_DIR)/fn_calls_test)" && \
 	  test "$$actual" = "$$expected" && \
 	  echo "Function test passed: parameters, nested calls, recursion, unary operators"
+	@./$(TARGET) examples/structs_arrays_test.ess -o $(BUILD_DIR)/structs_arrays_test && \
+	  expected="$$(printf '30 42 49 99 7 16 8 32 173 \nE//')" && \
+	  actual="$$($(BUILD_DIR)/structs_arrays_test)" && \
+	  test "$$actual" = "$$expected" && \
+	  echo "Struct/array test passed: sizeof, fields, arena ptr<Struct>, scaled arrays"
 	@if ./$(TARGET) examples/fail_low_high.ess -o $(BUILD_DIR)/fail_low_high 2>$(BUILD_DIR)/fail_low_high.err; then \
 	  echo "examples/fail_low_high.ess was not rejected"; exit 1; \
 	fi && test "$$(wc -l < $(BUILD_DIR)/fail_low_high.err)" -eq 1 && \
@@ -416,7 +421,24 @@ test-win64: $(TARGET)
 
 test-mips-ppc: test-mips-ppc-asm
 
-test-cross: test-targets test-win32 test-win64 test-x86-16 test-arm32 test-riscv64 test-mips-ppc-asm
+# Structs and arrays exercise 64-bit fields, so this cross check runs on the
+# targets whose value model supports 64-bit memory access. 32/16-bit targets
+# keep their documented 64-bit restrictions.
+test-structs-cross: $(TARGET)
+	@mkdir -p $(BUILD_DIR)/targets
+	@for t in x86_64-linux x86_64-freestanding riscv64 mips64 ppc64 win64; do \
+	  out=$(BUILD_DIR)/targets/structs_$$t; \
+	  rm -f $$out.asm $$out.exe.asm; \
+	  if ./$(TARGET) --target=$$t --emit-asm examples/structs_arrays_test.ess \
+	    -o $$out; then :; fi; \
+	  if [ -s $$out.asm ] || [ -s $$out.exe.asm ]; then \
+	    echo "Target $$t: struct/array assembly generated"; \
+	  else \
+	    echo "Target $$t: struct/array assembly missing"; exit 1; \
+	  fi; \
+	done
+
+test-cross: test-targets test-win32 test-win64 test-x86-16 test-arm32 test-riscv64 test-mips-ppc-asm test-structs-cross
 	@if ./$(TARGET) --target=arm32 tests/fail_wrong_register.ess \
 	  -o $(BUILD_DIR)/bad_register > $(BUILD_DIR)/bad_register.err 2>&1; then \
 	  echo "x86 register was accepted on arm32"; exit 1; \

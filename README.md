@@ -14,7 +14,7 @@
 </div>
 
 > [!NOTE]
-> This programming language is still VERY EARLY and not as advanced as C, so don't expect it to take us that long to reach version 1.0.
+> This programming language is still VERY EARLY and not as advanced as C, so don't expect it to take us that long to reach version 1.0, And by the way, I'm doing this project purely out of passion. 
 
 E// is a direct response to C++'s endless complexity, hidden costs, and manual memory leaks, and to Rust's heavyweight borrow checker and Cargo ecosystem. It keeps the good parts—modern ergonomics, memory safety, portability—without the bloat: a tiny C99 compiler finishes in milliseconds, Arenas and Memory Sessions free memory deterministically with no GC and no borrow inference, and `@low`/`@high` make the boundary between hardware control and everyday convenience explicit.
 
@@ -123,6 +123,22 @@ Run the installer. It installs per user into `%LOCALAPPDATA%\Programs\e-lang` wi
 ```
 
 The standard installer bundles `nasm.exe`; the portable `-minimal` packages do not.
+
+#### Nix / NixOS
+
+The repository is a Nix flake:
+
+```console
+$ nix run github:AndresDev859674/e-lang -- hello.ess
+$ nix profile install github:AndresDev859674/e-lang
+$ nix develop
+```
+
+- `nix run` builds `essc` and runs it with the given arguments.
+- `nix profile install` puts `essc` and `essvm` on your profile `PATH`.
+- `nix develop` opens a shell with `gnumake`, `nasm`, `binutils`, `zig`, and `python3`, ready for `make test` and `make test-cross`.
+
+Without flakes, `nix-build default.nix` builds the same package. The installed `essc` is wrapped with `nasm` and `binutils` on `PATH`, so assembly and linking work on NixOS without manual environment setup.
 
 ### CLI
 
@@ -291,6 +307,7 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | **Ownership** | `move x` transfers a value; any later use or second move is a compile-time error. `send_buffer(x)` is the ownership sink. |
 | **Scopes** | Nested `{ ... }` blocks, lexical shadowing, deterministic stack release and arena teardown. |
 | **Types** | `u1`…`u64`, `bin<N>`, `ptr<T>`, `be_u16/32/64`, `le_u16/32/64`. |
+| **Structs & arrays** | `struct Vec2 { x: u64, y: u64, }` with natural alignment and `sizeof(...)`; local structs, arena-allocated `ptr<Struct>`, `T[N]` arrays, element-scaled `arr[i]` / `ptr[i]`, and `pts[i].field`. |
 | **Bit-exact layouts** | `bitstruct` with arbitrary field widths and `pad: N;` zero padding, packed with `bitpack(...)`. |
 | **Hardware** | `raw { 0b…, 0x… }` emits exact bytes; `opbin` emits known opcodes; `asm { "..." }` emits verbatim NASM. |
 | **Registers** | `reg rax name: u64 = value;` binds a variable to a physical register; the accepted names follow the selected `--target` (`r0`/`s2` on ARM/RISC-V, `ax`/`si` on x86-16). |
@@ -333,6 +350,7 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | `examples/use_test.ess` | `use "..."` source inclusion + shared `bitstruct` | `use ok` |
 | `examples/use_lib.ess` | included `.ess` library | attached by `use_test.ess` |
 | `examples/fn_calls_test.ess` | parameters, nested calls, recursion, unary `- ! ~` | `30 55 3628800 7 18446744073709551615 1 0` |
+| `examples/structs_arrays_test.ess` | structs, `sizeof`, `ptr<Struct>`, fixed arrays, scaled indexing | `30 42 49 99 7 16 8 32 173` then `E//` |
 | `demos/project_demo/` | `build.ess` + `main.ess` + `math_utils.ess` | `6 120` via `essc build` |
 
 Concrete outputs:
@@ -496,6 +514,8 @@ The commonly quoted “~14 ms” and “12 KB self-hosted compiler” are theref
 ├── docs/                    # the knowledge base
 ├── etc/                     # installer and packaging configuration
 ├── releases/                # per-version release notes (reStructuredText)
+├── default.nix              # Nix package (essc, essvm)
+├── flake.nix                # Nix flake: packages, apps, devShell
 ├── Makefile
 ├── LICENSE                  # BSD 2-Clause License
 ├── SECURITY.md              # threat model and private vulnerability reporting
@@ -544,12 +564,10 @@ Release notes live in [`releases/`](releases/), one reStructuredText file per ve
 
 Honesty is part of the design. The current implementation is intentionally small:
 
-- No general structs or arrays. `bitstruct` only packs fields into a single integer.
 - No casts, character literals, floating point, or string interpolation.
-- Native pointer indexing is a **byte offset**, not an element offset: for `ptr<u32> p`, a native backend's `p[1]` addresses `base + 1` with a four-byte access width. The bytecode VM instead scales the index by the element size, so the same expression addresses `base + 4` there.
 - Comparisons are signed (`setl`/`setg`), while division is unsigned (`div`).
 - Scalar `be_*`/`le_*` slot swaps are native-only; the VM applies byte order for typed pointer loads/stores.
-- The bytecode backend supports straight-line code only: no `if`/`while`, no `* / %` or shifts, and no file or socket builtins. It does support `+`/`-`, unary operators, and straight-line user-function calls.
+- The bytecode backend supports straight-line code only: no `if`/`while`, no `* / %` or shifts, no file or socket builtins, and no struct or array values. It does support `+`/`-`, unary operators, `sizeof`, and straight-line user-function calls.
 - There is no borrow checker or lifetime inference by design. `move` and arena expiry are enforced; plain pointer copies are not tracked. Safety comes from deterministic regions and explicit ownership, not compiler analysis.
 
 These limits are documented with workarounds in the relevant chapters. They are the current edge of the implementation, not a promise of the final language.

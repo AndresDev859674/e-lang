@@ -36,5 +36,7 @@ typedef struct {
 const EssTarget *target_default(void);
 const EssTarget *target_lookup(const char *name);
 int target_valid_register(const EssTarget *target, const char *name);
+/* Bytes per analyzer stack slot for a target's code generator. */
+int target_slot_bytes(const EssTarget *target);
 
 #endif /* ESS_TARGET_H */
