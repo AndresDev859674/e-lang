@@ -41,6 +41,7 @@ Unicode true
 !define MUI_HEADERIMAGE_UNBITMAP "${SRC_DIR}/assets/installer/logo_header.bmp"
 
 Name "E// ${VERSION} (${ARCH})"
+BrandingText "E// ${VERSION}"
 OutFile "${OUT_FILE}"
 InstallDir "$LOCALAPPDATA\Programs\e-lang"
 InstallDirRegKey HKCU "${APP_KEY}" "InstallDir"
@@ -192,6 +193,36 @@ FunctionEnd
 ; the page controls.
 Function CustomGUIInit
   SetCtlColors $HWNDPARENT 0xEAEAEA 0x1E1E1E
+  Call SetHeaderColors
+FunctionEnd
+
+Function SetHeaderColors
+  GetDlgItem $1 $HWNDPARENT 1028
+  ${If} $1 != 0
+    SetCtlColors $1 0x888888 0x1E1E1E
+  ${EndIf}
+  GetDlgItem $1 $HWNDPARENT 1256
+  ${If} $1 != 0
+    SetCtlColors $1 0x888888 0x1E1E1E
+  ${EndIf}
+  GetDlgItem $1 $HWNDPARENT 1034
+  ${If} $1 != 0
+    SetCtlColors $1 0x888888 0x1E1E1E
+  ${EndIf}
+  GetDlgItem $1 $HWNDPARENT 1046
+  ${If} $1 != 0
+    SetCtlColors $1 0x888888 0x1E1E1E
+  ${EndIf}
+
+  StrCpy $2 1000
+  HeaderControls_loop:
+    GetDlgItem $1 $HWNDPARENT $2
+    StrCmp $1 0 HeaderControls_next
+    SetCtlColors $1 0x888888 0x1E1E1E
+  HeaderControls_next:
+    IntOp $2 $2 + 1
+    IntCmp $2 1300 HeaderControls_done HeaderControls_loop HeaderControls_done
+  HeaderControls_done:
 FunctionEnd
 
 Function SetDarkColors
@@ -199,6 +230,7 @@ Function SetDarkColors
   ${If} $0 != 0
     SetCtlColors $0 0xEAEAEA 0x1E1E1E
   ${EndIf}
+  Call SetHeaderColors
   StrCpy $2 1000
   DarkColors_loop:
     GetDlgItem $1 $0 $2
@@ -218,6 +250,10 @@ Function LicenseShow
   Call SetDarkColors
   SetCtlColors $mui.LicensePage.Text 0xEAEAEA 0x1E1E1E
   SetCtlColors $mui.LicensePage.LicenseText 0xEAEAEA 0x161616
+  SendMessage $mui.LicensePage.LicenseText 0x0443 0 0x161616 ; EM_SETBKGNDCOLOR (BGR)
+  System::Call '*(i 92, i 0x40000000, i 0, i 0, i 0, i 0xEAEAEA, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0) p.r0'
+  SendMessage $mui.LicensePage.LicenseText 0x0444 4 $0 ; EM_SETCHARFORMAT (SCF_ALL)
+  System::Free $0
 FunctionEnd
 
 Function ComponentsShow
@@ -233,6 +269,11 @@ Function DirectoryShow
   SetCtlColors $mui.DirectoryPage.Text 0xEAEAEA 0x1E1E1E
   SetCtlColors $mui.DirectoryPage.SpaceRequired 0xEAEAEA 0x1E1E1E
   SetCtlColors $mui.DirectoryPage.SpaceAvailable 0xEAEAEA 0x1E1E1E
+  StrCpy $1 $mui.DirectoryPage.DirectoryBox
+  ${If} $1 != 0
+    System::Call 'uxtheme::SetWindowTheme(p r1, w "", w "")'
+    SetCtlColors $1 0xEAEAEA 0x1E1E1E
+  ${EndIf}
 FunctionEnd
 
 Function InstFilesShow
