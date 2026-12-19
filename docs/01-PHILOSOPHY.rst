@@ -223,3 +223,8 @@ In one paragraph: E// is a universal, general-purpose language built as a direct
 -----------------------------
 
 E// will never become fully independent from C. With the core codebase written in strict C99 (``src/``), it makes no sense to convert the entire language base and compiler into native E//. Therefore, the C99 foundation will remain intact permanently—unlike languages such as Zig where almost everything is written in the language itself, making it harder to inspect and understand how the compiler handles software and syntax under the hood.
+
+10. Why a IBM Class Efficiency?
+-----------------------------
+
+E//, for its part, although that has already been said, they ask why. Well, E// must adhere to the previous philosophy that developers felt heavily limited by the hardware. So, this language tries to enter that realm (that it can compile on processors with low clock speeds and a single core : that's the challenge). Can it be the fastest? Yes. Can it be supersonic speed? Yes and no. Practically speaking, E// is based heavily on assembly, but in a readable code format.
