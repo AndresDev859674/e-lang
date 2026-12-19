@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 164 314" width="164" height="314" shape-rendering="geometricPrecision">
+  <rect x="0" y="0" width="164" height="314" fill="#732219" />
+
+  <polygon points="0,0 92,0 64,68 0,56" fill="#8C2A20" />
+  <polygon points="92,0 164,0 164,62 114,74 64,68" fill="#A33529" />
+  <polygon points="0,56 64,68 48,136 0,124" fill="#5E1A13" />
+  <polygon points="64,68 114,74 102,144 48,136" fill="#85271E" />
+  <polygon points="114,74 164,62 164,138 102,144" fill="#6B1E16" />
+  <polygon points="0,124 48,136 38,208 0,196" fill="#78231A" />
+  <polygon points="48,136 102,144 92,216 38,208" fill="#541610" />
+  <polygon points="102,144 164,138 164,212 92,216" fill="#962E24" />
+  <polygon points="0,196 38,208 58,268 0,268" fill="#5E1A13" />
+  <polygon points="38,208 92,216 112,268 58,268" fill="#7D251B" />
+  <polygon points="92,216 164,212 164,268 112,268" fill="#541610" />
+  <polygon points="0,268 58,268 44,314 0,314" fill="#6B1E16" />
+  <polygon points="58,268 112,268 124,314 44,314" fill="#5E1A13" />
+  <polygon points="112,268 164,268 164,314 124,314" fill="#78231A" />
+
+  <g transform="translate(-8, 252) scale(0.5625)">
+    <polygon points="74,116 68,46 124,78" fill="#E55849" />
+    <polygon points="82,108 78,60 116,82" fill="#3B100B" />
+    <polygon points="246,116 252,46 196,78" fill="#C84638" />
+    <polygon points="238,108 242,60 204,82" fill="#3B100B" />
+
+    <polygon points="124,78 160,70 196,78 246,116 246,130 74,130 74,116" fill="#FF6B5B" />
+    <polygon points="124,78 160,70 160,114 114,112" fill="#FF9E92" />
+    <polygon points="160,70 196,78 206,112 160,114" fill="#FF8577" />
+    <polygon points="74,116 124,78 114,112 74,130" fill="#FF8577" />
+    <polygon points="246,116 196,78 206,112 246,130" fill="#FF6B5B" />
+
+    <polygon points="148,73 154,72 151,102" fill="#3B100B" />
+    <polygon points="172,73 166,72 169,102" fill="#3B100B" />
+  </g>
+</svg>

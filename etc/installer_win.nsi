@@ -34,7 +34,7 @@ XPStyle off
 !define MUI_TEXTCOLOR "EAEAEA"
 !define MUI_ICON "${SRC_DIR}/assets/installer/logo.ico"
 !define MUI_UNICON "${SRC_DIR}/assets/installer/logo.ico"
-!define MUI_WELCOMEFINISHPAGE_BITMAP "${SRC_DIR}/assets/installer/mascot.bmp"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "${SRC_DIR}/assets/installer/banner.bmp"
 !define MUI_WELCOMEFINISHPAGE_BITMAP_NOSTRETCH
 !define MUI_HEADERIMAGE
 !define MUI_HEADERIMAGE_RIGHT
