@@ -1,0 +1,33 @@
+========
+v0.5.0
+========
+
+Added
+-----
+
+- In-memory ``struct`` declarations alongside ``bitstruct``, with deterministic field offsets, natural alignment, padded total size, dot-field reads and writes (``v.x``, ``p.y``), and ``ptr<Struct>`` values allocated from arenas or sessions.
+- ``sizeof(...)`` for named types and expressions, and fixed-size arrays (``T[N]``) for locals and struct fields, including arrays of structs.
+- Element-scaled indexing for arrays and pointers (``arr[i]``, ``ptr[i]``, ``pts[i].field``) on every native backend, with matching lvalue stores.
+- Array-to-pointer decay when an array is passed to a function expecting ``ptr<T>``.
+- ``extern fn`` C-ABI declarations, ``extern`` assembly symbols, and ``-l<lib>`` / ``-L<path>`` dynamic library linking, plus ``build_link_lib`` in ``build.ess``.
+- ``demos/sdl_demo/``: an SDL2 window with an animated bouncing rectangle, written in E// with ``extern fn`` bindings and in-memory structs.
+- Experimental ``-nn`` / ``--no-nasm`` mode: the compiler encodes x86-64 machine code in-process and writes ELF64 (``x86_64-linux``) or PE32+ (``win64``) executables directly, without invoking ``nasm`` or ``ld``.
+- Nix and NixOS packaging: ``default.nix`` builds ``essc``/``essvm`` and wraps ``essc`` with ``nasm`` and ``binutils``; ``flake.nix`` exposes packages, apps, and a development shell.
+- Windows installer artwork under ``assets/installer/`` (``banner.bmp``, ``logo_header.bmp``, ``logo.ico``) and a matte-dark NSIS theme with disabled OS visual styles, dark controls, a coral progress bar, the BSD 2-Clause license page, and selectable components.
+- Windows XP subsystem compatibility for 32-bit Windows builds: ``essc.exe``, ``essvm.exe``, and the from-source ``nasm.exe`` are linked with NT 5.1 OS/subsystem versions against MinGW ``msvcrt.dll``.
+- ``.drone.yml`` CI pipeline for self-hosted Gitea or Forgejo runners.
+
+Changed
+-------
+
+- Pointer indexing is now element-scaled on native backends as well as in the bytecode VM; ``examples/kv_config_parser.ess`` was updated from byte offsets to element indices.
+- PE32 and PE32+ images now declare NT 5.1 and NT 5.2 OS/subsystem versions and clear ``PointerToRawData`` on zero-sized sections so Windows XP accepts them.
+- ``src/codegen/emit_x86_64_bin.c`` applies executable permissions with ``fchmod`` on the open descriptor, eliminating a TOCTOU filesystem race.
+- The E// palette moved from light green to coral, with refreshed logo, icon, and mascot artwork.
+- The Welcome/Finish sidebar now uses ``assets/installer/banner.bmp`` (164x314, strict 24-bit BMP v3) instead of the old mascot bitmap.
+- Documentation covering the CLI, targets, language reference, and release history was updated for structs, arrays, ``extern fn``, ``-l``/``-L``, and ``-nn``.
+
+Removed
+-------
+
+- ``assets/installer/mascot.bmp``, replaced by ``assets/installer/banner.bmp``.

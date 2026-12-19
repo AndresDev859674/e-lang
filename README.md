@@ -7,7 +7,7 @@
 **My answer to C++ and Rust is their lightness, despite also being a hybrid programming language, and their absolute speed. No dependencies, no libc, and no runtime :)**
 
 <p align="center">
-  <img src="https://shields.io/badge/release-0.4.1-C84638?style=flat&labelColor=111111"></a>
+  <img src="https://shields.io/badge/release-0.5.0-C84638?style=flat&labelColor=111111"></a>
   <a href="LICENSE"><img alt="License: BSD 2-Clause" src="https://shields.io/badge/license-BSD%202--Clause-C84638?style=flat&labelColor=111111"></a>
 </p>
 
@@ -590,7 +590,8 @@ Start with the philosophy, then follow the language and internals chapters in or
 
 Release notes live in [`releases/`](releases/), one reStructuredText file per version:
 
-- [`releases/v0.4.1.rst`](releases/v0.4.1.rst) — current
+- [`releases/v0.5.0.rst`](releases/v0.5.0.rst) — current
+- [`releases/v0.4.1.rst`](releases/v0.4.1.rst)
 - [`releases/v0.4.0.rst`](releases/v0.4.0.rst)
 - [`releases/v0.3.0.rst`](releases/v0.3.0.rst)
 - [`releases/v0.2.0.rst`](releases/v0.2.0.rst)
