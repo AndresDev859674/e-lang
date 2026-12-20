@@ -424,6 +424,11 @@ static void emit_expr(FILE *out, const Expr *expr)
         emit_user_call(out, expr->name, expr->args, expr->arg_count);
         break;
 
+    case EXPR_STRUCT_LIT:
+    case EXPR_ARRAY_LIT:
+        /* Aggregate literals are flattened into STMT_LET initializers. */
+        break;
+
     case EXPR_SIZEOF:
         fprintf(out, "    %s $v0, %u\n", li_op, (unsigned int)expr->type_size);
         break;
@@ -566,6 +571,19 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
                 fprintf(out, "    %s $t0, 0\n", li_op);
                 fprintf(out, "    %s $t0, -%zu($fp)\n", sd_op,
                         slot_offset(stmt->slot + stmt->block_slots - k - 1));
+            }
+            for (k = 0; k < stmt->init_count; ++k) {
+                fprintf(out, "    %s $t1, $fp, -%zu\n", addi_op,
+                        slot_offset(stmt->slot + stmt->block_slots - 1));
+                if (stmt->inits[k].offset > 0) {
+                    fprintf(out, "    %s $t1, $t1, %zu\n", addi_op,
+                            stmt->inits[k].offset);
+                }
+                emit_push(out, "$t1");
+                emit_expr(out, stmt->inits[k].value);
+                emit_pop(out, "$t1");
+                emit_store_v0(out, stmt->inits[k].elem_size,
+                              stmt->inits[k].endian, stmt->inits[k].width);
             }
             break;
         }

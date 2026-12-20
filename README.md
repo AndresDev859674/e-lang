@@ -342,7 +342,7 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | **Ownership** | `move x` transfers a value; any later use or second move is a compile-time error. `send_buffer(x)` is the ownership sink. |
 | **Scopes** | Nested `{ ... }` blocks, lexical shadowing, deterministic stack release and arena teardown. |
 | **Types** | `u1`…`u64`, `bin<N>`, `ptr<T>`, `be_u16/32/64`, `le_u16/32/64`. |
-| **Structs & arrays** | `struct Vec2 { x: u64, y: u64, }` with natural alignment and `sizeof(...)`; local structs, arena-allocated `ptr<Struct>`, `T[N]` arrays, element-scaled `arr[i]` / `ptr[i]`, and `pts[i].field`. |
+| **Structs & arrays** | `struct Vec2 { x: u64, y: u64, }` with natural alignment and `sizeof(...)`; local structs, arena-allocated `ptr<Struct>`, `T[N]` arrays, element-scaled `arr[i]` / `ptr[i]`, `pts[i].field`, and aggregate literals (`Vec2 { x: 1 }`, `[1, 2]`) with zero padding. |
 | **Bit-exact layouts** | `bitstruct` with arbitrary field widths and `pad: N;` zero padding, packed with `bitpack(...)`. |
 | **Hardware** | `raw { 0b…, 0x… }` emits exact bytes; `opbin` emits known opcodes; `asm { "..." }` emits verbatim NASM. |
 | **Registers** | `reg rax name: u64 = value;` binds a variable to a physical register; the accepted names follow the selected `--target` (`r0`/`s2` on ARM/RISC-V, `ax`/`si` on x86-16). |
@@ -391,6 +391,7 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | `examples/fn_calls_test.ess` | parameters, nested calls, recursion, unary `- ! ~` | `30 55 3628800 7 18446744073709551615 1 0` |
 | `examples/extern_fn_test.ess` | `extern fn` + `-lhelper_fn` shared library | `extern ok` |
 | `examples/structs_arrays_test.ess` | structs, `sizeof`, `ptr<Struct>`, fixed arrays, scaled indexing | `30 42 49 99 7 16 8 32 173` then `E//` |
+| `examples/aggregate_init_test.ess` | struct/array literals, partial and nested initializers | `171 20 3 9` |
 | `examples/enum_const_switch_test.ess` | `const` array sizes, `enum` values, `switch` | `20 20 90 99 3 1` |
 | `demos/project_demo/` | `build.ess` + `main.ess` + `math_utils.ess` | `6 120` via `essc build` |
 

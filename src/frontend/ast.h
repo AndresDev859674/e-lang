@@ -104,7 +104,9 @@ typedef enum {
     EXPR_BUILTIN,          /* argc, argv, sys_open, sys_read, sys_run */
     EXPR_UNARY,            /* -x, !x, ~x */
     EXPR_CALL,             /* user-defined function call */
-    EXPR_SIZEOF            /* sizeof(type) or sizeof(expr) */
+    EXPR_SIZEOF,           /* sizeof(type) or sizeof(expr) */
+    EXPR_STRUCT_LIT,       /* Vec2 { x: 1, y: 2 } */
+    EXPR_ARRAY_LIT         /* [1, 2, 3] */
 } ExprKind;
 
 typedef struct Expr {
@@ -114,8 +116,9 @@ typedef struct Expr {
     char *name;                 /* IDENT / INDEX / MOVE / BITPACK struct name */
     struct Expr *sub;           /* INDEX index, ALLOC size, BINARY left */
     struct Expr *right;         /* BINARY right */
-    struct Expr **items;        /* BITPACK field values */
-    size_t item_count;          /* BITPACK field values */
+    struct Expr **items;        /* BITPACK field values; literal elements */
+    size_t item_count;          /* BITPACK field values; literal elements */
+    char **item_names;          /* STRUCT_LIT: field name per item */
     struct Expr **args;         /* BUILTIN / CALL arguments */
     size_t arg_count;           /* BUILTIN / CALL arguments */
     int op;                     /* BINARY: BinOp; UNARY: UnOp */
@@ -158,6 +161,15 @@ typedef struct {
     size_t stack_bytes;
     int line;
 } SwitchCase;
+
+/* One scalar store produced by flattening an aggregate literal initializer. */
+typedef struct {
+    size_t offset;              /* byte offset from the aggregate base */
+    Expr *value;                /* points into the owning literal tree */
+    int width;                  /* declared bit width */
+    int endian;
+    int elem_size;              /* store width in bytes */
+} InitStore;
 
 typedef enum {
     STMT_LET = 0,
@@ -225,6 +237,8 @@ struct Stmt {
     size_t stride;              /* INDEX_SET: element stride in bytes */
     SwitchCase *cases;          /* SWITCH: case clauses */
     size_t case_count;          /* SWITCH: case clauses */
+    InitStore *inits;           /* LET: flattened aggregate initializer stores */
+    size_t init_count;
     int line;
 };
 

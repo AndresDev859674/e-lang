@@ -460,6 +460,11 @@ static void emit_expr(FILE *out, const Expr *expr)
         emit_user_call(out, expr->name, expr->args, expr->arg_count);
         break;
 
+    case EXPR_STRUCT_LIT:
+    case EXPR_ARRAY_LIT:
+        /* Aggregate literals are flattened into STMT_LET initializers. */
+        break;
+
     case EXPR_SIZEOF:
         fprintf(out, "    li r3, %u\n", (unsigned int)expr->type_size);
         break;
@@ -621,6 +626,19 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
                 fprintf(out, "    li r3, 0\n");
                 fprintf(out, "    %s r3, -%zu(r31)\n", st_op,
                         slot_offset(stmt->slot + stmt->block_slots - k - 1));
+            }
+            for (k = 0; k < stmt->init_count; ++k) {
+                fprintf(out, "    %s r11, r31, -%zu\n", addi_op,
+                        slot_offset(stmt->slot + stmt->block_slots - 1));
+                if (stmt->inits[k].offset > 0) {
+                    fprintf(out, "    %s r11, r11, %zu\n", addi_op,
+                            stmt->inits[k].offset);
+                }
+                emit_push(out, "r11");
+                emit_expr(out, stmt->inits[k].value);
+                emit_pop(out, "r11");
+                emit_store_r3(out, stmt->inits[k].elem_size,
+                              stmt->inits[k].endian, stmt->inits[k].width);
             }
             break;
         }

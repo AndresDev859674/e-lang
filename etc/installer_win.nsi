@@ -33,7 +33,7 @@ XPStyle off
 !define MUI_BGCOLOR "1E1E1E"
 !define MUI_TEXTCOLOR "EAEAEA"
 !define MUI_ICON "${SRC_DIR}/assets/installer/logo.ico"
-!define MUI_UNICON "${SRC_DIR}/assets/installer/logo.ico"
+!define MUI_UNICON "${SRC_DIR}/assets/installer/uninstall.ico"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "${SRC_DIR}/assets/installer/banner.bmp"
 !define MUI_WELCOMEFINISHPAGE_BITMAP_NOSTRETCH
 !define MUI_HEADERIMAGE
@@ -81,6 +81,8 @@ VIAddVersionKey "CompanyName" "E// (e-lang) authors"
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow
 !insertmacro MUI_PAGE_FINISH
 
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "${SRC_DIR}/assets/installer/uninstall_banner.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP_NOSTRETCH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 

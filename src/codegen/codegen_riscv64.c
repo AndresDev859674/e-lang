@@ -410,6 +410,11 @@ static void emit_expr(FILE *out, const Expr *expr, const char *reg)
         }
         break;
 
+    case EXPR_STRUCT_LIT:
+    case EXPR_ARRAY_LIT:
+        /* Aggregate literals are flattened into STMT_LET initializers. */
+        break;
+
     case EXPR_SIZEOF:
         fprintf(out, "    li a0, %zu\n", expr->type_size);
         if (strcmp(reg, "a0") != 0) {
@@ -571,6 +576,20 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
             for (k = 0; k < stmt->block_slots; ++k) {
                 fprintf(out, "    sd zero, -%zu(s0)\n",
                         slot_offset(stmt->slot + stmt->block_slots - k - 1));
+            }
+            for (k = 0; k < stmt->init_count; ++k) {
+                fprintf(out, "    addi t1, s0, -%zu\n",
+                        slot_offset(stmt->slot + stmt->block_slots - 1));
+                if (stmt->inits[k].offset > 0) {
+                    fprintf(out, "    addi t1, t1, %zu\n", stmt->inits[k].offset);
+                }
+                fprintf(out, "    addi sp, sp, -8\n");
+                fprintf(out, "    sd t1, 0(sp)\n");
+                emit_expr(out, stmt->inits[k].value, "a0");
+                fprintf(out, "    ld t1, 0(sp)\n");
+                fprintf(out, "    addi sp, sp, 8\n");
+                emit_store_a0(out, stmt->inits[k].elem_size,
+                              stmt->inits[k].endian, stmt->inits[k].width);
             }
             break;
         }

@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" width="300" height="300" shape-rendering="geometricPrecision">
+    <rect x="10" y="10" width="280" height="280" rx="18" fill="#732219" />
+
+    <polygon points="10,28 28,10 115,10 85,95 10,85" fill="#8C2A20" />
+    <polygon points="115,10 205,10 155,105 85,95" fill="#732219" />
+    <polygon points="205,10 272,10 290,28 290,90 220,100 155,105" fill="#A33529" />
+    <polygon points="10,85 85,95 65,170 10,160" fill="#5E1A13" />
+    <polygon points="85,95 155,105 140,175 65,170" fill="#85271E" />
+    <polygon points="155,105 220,100 235,170 140,175" fill="#6B1E16" />
+    <polygon points="220,100 290,90 290,165 235,170" fill="#962E24" />
+    <polygon points="10,160 65,170 95,222 10,222" fill="#78231A" />
+    <polygon points="65,170 140,175 165,222 95,222" fill="#541610" />
+    <polygon points="140,175 235,170 215,222 165,222" fill="#7D251B" />
+    <polygon points="235,170 290,165 290,222 215,222" fill="#5E1A13" />
+
+    <g transform="translate(50.8, 12.6) scale(0.62)">
+        <polygon points="74,116 68,46 124,78" fill="#E55849" />
+        <polygon points="82,108 78,60 116,82" fill="#3B100B" />
+        <polygon points="246,116 252,46 196,78" fill="#C84638" />
+        <polygon points="238,108 242,60 204,82" fill="#3B100B" />
+
+        <polygon points="124,78 160,70 196,78 246,116 246,132 74,132 74,116" fill="#FF6B5B" />
+        <polygon points="124,78 160,70 160,114 114,112" fill="#FF9E92" />
+        <polygon points="160,70 196,78 206,112 160,114" fill="#FF8577" />
+        <polygon points="74,116 124,78 114,112 74,132" fill="#FF8577" />
+        <polygon points="246,116 196,78 206,112 246,132" fill="#FF6B5B" />
+        <polygon points="114,112 160,114 160,132 108,132" fill="#FF8577" />
+        <polygon points="160,114 206,112 212,132 160,132" fill="#FF6B5B" />
+
+        <polygon points="148,73 154,72 151,102" fill="#3B100B" />
+        <polygon points="172,73 166,72 169,102" fill="#3B100B" />
+    </g>
+
+    <g id="pote-basura">
+        <polygon points="72,94 150,94 150,108 75,108" fill="#E6ECEF" />
+        <polygon points="150,94 228,94 225,108 150,108" fill="#CBD5DB" />
+        <polygon points="80,108 220,108 218,114 82,114" fill="#4A555E" opacity="0.45" />
+
+        <polygon points="80,108 150,108 150,222 94,222" fill="#DCE4E8" />
+        <polygon points="150,108 220,108 206,222 150,222" fill="#B6C2C9" />
+        <polygon points="80,108 150,164 94,222" fill="#CFD9DF" />
+        <polygon points="220,108 150,164 206,222" fill="#A3B1B9" />
+
+        <polygon points="109,124 117,124 121,206 113,206" fill="#525D66" />
+        <polygon points="146,124 154,124 154,206 146,206" fill="#454F57" />
+        <polygon points="183,124 191,124 187,206 179,206" fill="#384148" />
+    </g>
+
+    <g id="patas-gato">
+        <polygon points="94,91 120,91 122,111 92,111" fill="#FF9E92" />
+        <polygon points="107,91 120,91 122,111 107,111" fill="#FF8577" />
+        <line x1="101" y1="100" x2="101" y2="111" stroke="#3B100B" stroke-width="2.2" stroke-linecap="round" />
+        <line x1="112" y1="100" x2="112" y2="111" stroke="#3B100B" stroke-width="2.2" stroke-linecap="round" />
+
+        <polygon points="180,91 206,91 208,111 178,111" fill="#FF8577" />
+        <polygon points="193,91 206,91 208,111 193,111" fill="#FF6B5B" />
+        <line x1="188" y1="100" x2="188" y2="111" stroke="#3B100B" stroke-width="2.2" stroke-linecap="round" />
+        <line x1="199" y1="100" x2="199" y2="111" stroke="#3B100B" stroke-width="2.2" stroke-linecap="round" />
+    </g>
+
+    <path d="M 10,222 H 290 V 272 C 290,282 282,290 272,290 H 28 C 18,290 10,282 10,272 Z" fill="#111317" />
+    <line x1="10" y1="222" x2="290" y2="222" stroke="#262B33" stroke-width="2" />
+
+    <g fill="#FFFFFF">
+        <path d="M 102,235 H 146 V 244 H 114 V 252 H 140 V 260 H 114 V 269 H 146 V 278 H 102 Z" />
+        <polygon points="154,278 168,235 178,235 164,278" />
+        <polygon points="176,278 190,235 200,235 186,278" />
+    </g>
+</svg>
