@@ -1,6 +1,7 @@
 #include "codegen_bytecode.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* Slot layout: 0..127 are analyzer locals, 128..167 hold register bindings,
@@ -465,6 +466,70 @@ static int emit_stmt(Ctx *ctx, const Stmt *stmt, char *err, size_t err_size)
         /* Native machine bytes cannot be interpreted; stay pragmatic. */
         bytecode_emit(bc, OP_NOP, 0, 0, 0, 0);
         return 1;
+
+    case STMT_SWITCH: {
+        long long cond = tmp_alloc(ctx);
+        size_t *je_instr = (size_t *)malloc((stmt->case_count > 0 ? stmt->case_count : 1) * sizeof(size_t));
+        size_t *body_pc = (size_t *)malloc((stmt->case_count > 0 ? stmt->case_count : 1) * sizeof(size_t));
+        size_t *after_instr = (size_t *)malloc((stmt->case_count > 0 ? stmt->case_count : 1) * sizeof(size_t));
+        int default_index = -1;
+        size_t default_jump;
+        size_t end_pc;
+        size_t c;
+        int ok = 1;
+
+        if (je_instr == NULL || body_pc == NULL || after_instr == NULL) {
+            free(je_instr);
+            free(body_pc);
+            free(after_instr);
+            tmp_free(ctx, cond);
+            snprintf(err, err_size, "out of memory in switch");
+            return 0;
+        }
+        if (!emit_expr(ctx, &stmt->cond, cond, err, err_size)) {
+            ok = 0;
+        }
+        for (c = 0; ok && c < stmt->case_count; ++c) {
+            if (stmt->cases[c].is_default) {
+                default_index = (int)c;
+                je_instr[c] = (size_t)-1;
+                continue;
+            }
+            je_instr[c] = bc->count;
+            bytecode_emit(bc, OP_JE, cond, stmt->cases[c].value, 0, 0);
+        }
+        default_jump = bc->count;
+        bytecode_emit(bc, OP_JMP, 0, 0, 0, 0);
+        for (c = 0; ok && c < stmt->case_count; ++c) {
+            size_t s;
+            body_pc[c] = bc->count;
+            for (s = 0; s < stmt->cases[c].body_count; ++s) {
+                if (!emit_stmt(ctx, &stmt->cases[c].body[s], err, err_size)) {
+                    ok = 0;
+                    break;
+                }
+            }
+            after_instr[c] = bc->count;
+            bytecode_emit(bc, OP_JMP, 0, 0, 0, 0);
+        }
+        end_pc = bc->count;
+        if (ok) {
+            for (c = 0; c < stmt->case_count; ++c) {
+                if (je_instr[c] != (size_t)-1) {
+                    bc->code[je_instr[c]].c = (long long)body_pc[c];
+                }
+                bc->code[after_instr[c]].a = (long long)end_pc;
+            }
+            bc->code[default_jump].a = default_index >= 0
+                ? (long long)body_pc[(size_t)default_index]
+                : (long long)end_pc;
+        }
+        free(je_instr);
+        free(body_pc);
+        free(after_instr);
+        tmp_free(ctx, cond);
+        return ok;
+    }
 
     case STMT_IF:
     case STMT_WHILE:

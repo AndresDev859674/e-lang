@@ -15,12 +15,16 @@ A ``.ess`` file is a sequence of function definitions and bitstruct definitions:
 
 .. code-block:: ebnf
 
-   program     = { function | extern_function | bitstruct | struct } ;
+   program     = { function | extern_function | bitstruct | struct |
+                   const_decl | enum_decl } ;
    function    = "fn" IDENT "(" [ param { "," param } ] ")"
                  [ "->" type ] "{" { statement } "}" ;
    extern_function = "extern" "fn" IDENT "(" [ param { "," param } ] ")"
                  [ "->" type ] ";" ;
    param       = IDENT ":" type ;
+   const_decl  = "const" IDENT ":" type "=" expression ";" ;
+   enum_decl   = "enum" IDENT "{" IDENT [ "=" expression ]
+                 { "," IDENT [ "=" expression ] } "}" [ ";" ] ;
    struct      = "struct" IDENT "{" { field } "}" ;
    bitstruct   = [ "@endian" "(" ( "big" | "little" ) ")" ]
                  "bitstruct" IDENT "{" { field } "}" ;
@@ -338,6 +342,20 @@ Structs and fixed arrays
 - An array identifier decays to the address of its first element when passed to a function expecting ``ptr<T>``.
 - Aggregate initializers, whole-struct assignment, and struct return-by-value are not supported; assign fields or elements individually. The bytecode backend rejects struct and array values.
 
+Constants and enumerations
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: text
+
+   const MAX_ITEMS: u64 = 64;
+   enum State { IDLE = 0, RUNNING = 1, ERROR = 2 }
+   enum Color { RED, GREEN, BLUE }   // 0, 1, 2
+
+- ``const`` declares a compile-time integer constant, at top level or inside a function. It may be used in expressions, ``switch`` case labels, and array lengths (``u64[MAX_ITEMS]``).
+- ``enum`` members are integer constants. An explicit ``= expression`` sets a value; the next member without one is the previous value plus one.
+- Members are accessed as ``EnumName.MEMBER`` (``State.RUNNING``, ``Color.BLUE``).
+- Constants are erased at compile time: they allocate no storage and emit no runtime code.
+
 .. _5-variables-and-registers:
 
 5. Variables and registers
@@ -451,6 +469,31 @@ Blocks create a lexical scope. Local stack slots are released at the closing bra
 - Parentheses and braces required.
 - Re-evaluates the condition at the top of each iteration.
 - No ``break``, ``continue``, ``for``, or ``loop``.
+
+.. _switch:
+
+``switch``
+~~~~~~~~~~
+
+.. code-block:: text
+
+   switch (value) {
+       case State.IDLE => {
+           // ...
+       }
+       case 1 => {
+           // ...
+       }
+       default => {
+           // ...
+       }
+   }
+
+- ``case`` labels must be compile-time integer constants: literals, ``const`` names, or ``enum`` members.
+- Duplicate case values and a duplicate ``default`` are compile errors.
+- Cases do not fall through; each case body ends the dispatch.
+- ``=>`` and ``:`` are both accepted after a label.
+- Supported by every native backend and by the bytecode VM.
 
 .. _arena:
 
@@ -745,7 +788,7 @@ These are real behaviours of the current compiler, not bugs in the documentation
 7. **No module system or globals.**
 8. **Register bindings are physical and unsafe.** The backend does not preserve bound registers across helper calls. Prefer callee-saved registers (``rbx``, ``r12``–``r15``) for values that must survive syscalls.
 9. **Aggregate operations are field/element based.** There are no aggregate initializers, whole-struct assignment, or struct return-by-value; use fields and elements.
-10. **Bytecode backend is a subset.** It supports unary operators, ``sizeof``, and straight-line user-function calls, but no ``if``/``while``, so recursive calls cannot terminate there; struct/array values and extern calls are rejected. See `11-EVM-BYTECODE.md <11-EVM-BYTECODE.rst>`_.
+10. **Bytecode backend is a subset.** It supports unary operators, ``sizeof``, straight-line user-function calls, and ``switch``, but no ``if``/``while``, so recursive calls cannot terminate there; struct/array values and extern calls are rejected. See `11-EVM-BYTECODE.md <11-EVM-BYTECODE.rst>`_.
 
 .. _12-next:
 

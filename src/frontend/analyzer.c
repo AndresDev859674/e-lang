@@ -1562,6 +1562,40 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
                 return 0;
             }
             break;
+
+        case STMT_SWITCH: {
+            size_t c;
+            size_t d;
+            if (!check_expr(ctx, &stmt->cond, err, err_size)) {
+                return 0;
+            }
+            for (c = 0; c < stmt->case_count; ++c) {
+                for (d = 0; d < c; ++d) {
+                    if (stmt->cases[c].is_default &&
+                        stmt->cases[d].is_default) {
+                        set_error(err, err_size,
+                                  "line %d: duplicate 'default' case",
+                                  stmt->cases[c].line);
+                        return 0;
+                    }
+                    if (!stmt->cases[c].is_default &&
+                        !stmt->cases[d].is_default &&
+                        stmt->cases[c].value == stmt->cases[d].value) {
+                        set_error(err, err_size,
+                                  "line %d: duplicate case value %lld",
+                                  stmt->cases[c].line, stmt->cases[c].value);
+                        return 0;
+                    }
+                }
+                if (!analyze_block(ctx, stmt->cases[c].body,
+                                   stmt->cases[c].body_count,
+                                   &stmt->cases[c].stack_bytes, 0,
+                                   err, err_size)) {
+                    return 0;
+                }
+            }
+            break;
+        }
         }
     }
     leave_scope(ctx, start, arena_scope);

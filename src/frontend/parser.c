@@ -26,6 +26,15 @@ typedef struct {
     IncludeState *includes;
     Program *program;
     char error[256];
+
+    /* Compile-time constants seen so far. Enum members are stored under
+     * "Enum.Member"; local constants are dropped when the function ends. */
+    struct {
+        char *name;
+        long long value;
+    } consts[512];
+    size_t const_count;
+    size_t function_const_base;
 } Parser;
 
 static const Token *peek(const Parser *p)
@@ -39,6 +48,98 @@ static void set_error(Parser *p, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(p->error, sizeof(p->error), fmt, ap);
     va_end(ap);
+}
+
+static int const_lookup(Parser *p, const char *name, long long *out)
+{
+    size_t i = p->const_count;
+    while (i > 0) {
+        --i;
+        if (strcmp(p->consts[i].name, name) == 0) {
+            *out = p->consts[i].value;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int const_add(Parser *p, const char *name, long long value)
+{
+    size_t i;
+    for (i = p->const_count; i > 0; --i) {
+        if (strcmp(p->consts[i - 1].name, name) == 0) {
+            p->consts[i - 1].value = value;
+            return 1;
+        }
+    }
+    if (p->const_count >= sizeof(p->consts) / sizeof(p->consts[0])) {
+        set_error(p, "too many compile-time constants");
+        return 0;
+    }
+    p->consts[p->const_count].name = ess_strndup(name, strlen(name));
+    p->consts[p->const_count].value = value;
+    ++p->const_count;
+    return 1;
+}
+
+static int const_eval(Parser *p, const Expr *expr, long long *out)
+{
+    long long left;
+    long long right;
+
+    switch (expr->kind) {
+    case EXPR_INT:
+        *out = expr->int_value;
+        return 1;
+    case EXPR_IDENT:
+        return const_lookup(p, expr->name, out);
+    case EXPR_FIELD:
+        if (expr->name != NULL && expr->field != NULL) {
+            char combined[256];
+            snprintf(combined, sizeof(combined), "%s.%s", expr->name, expr->field);
+            return const_lookup(p, combined, out);
+        }
+        return 0;
+    case EXPR_UNARY:
+        if (!const_eval(p, expr->sub, &left)) {
+            return 0;
+        }
+        if (expr->op == UNOP_NEG) *out = -left;
+        else if (expr->op == UNOP_NOT) *out = !left;
+        else *out = ~left;
+        return 1;
+    case EXPR_BINARY:
+        if (!const_eval(p, expr->sub, &left) ||
+            !const_eval(p, expr->right, &right)) {
+            return 0;
+        }
+        switch (expr->op) {
+        case BINOP_ADD: *out = left + right; break;
+        case BINOP_SUB: *out = left - right; break;
+        case BINOP_MUL: *out = left * right; break;
+        case BINOP_DIV:
+            if (right == 0) { set_error(p, "division by zero in constant"); return 0; }
+            *out = left / right; break;
+        case BINOP_MOD:
+            if (right == 0) { set_error(p, "division by zero in constant"); return 0; }
+            *out = left % right; break;
+        case BINOP_SHL: *out = left << right; break;
+        case BINOP_SHR: *out = left >> right; break;
+        case BINOP_AND: *out = left & right; break;
+        case BINOP_OR:  *out = left | right; break;
+        case BINOP_XOR: *out = left ^ right; break;
+        case BINOP_EQ:  *out = left == right; break;
+        case BINOP_NE:  *out = left != right; break;
+        case BINOP_LT:  *out = left < right; break;
+        case BINOP_LE:  *out = left <= right; break;
+        case BINOP_GT:  *out = left > right; break;
+        case BINOP_GE:  *out = left >= right; break;
+        default: return 0;
+        }
+        return 1;
+    default:
+        return 0;
+    }
 }
 
 static void free_expr(Expr *expr)
@@ -103,6 +204,14 @@ static void free_stmt_content(Stmt *stmt)
         free_stmt_content(&stmt->else_body[i]);
     }
     free(stmt->else_body);
+    for (i = 0; i < stmt->case_count; ++i) {
+        size_t j;
+        for (j = 0; j < stmt->cases[i].body_count; ++j) {
+            free_stmt_content(&stmt->cases[i].body[j]);
+        }
+        free(stmt->cases[i].body);
+    }
+    free(stmt->cases);
 }
 
 static int expect(Parser *p, TokenKind kind, const char *what, const Token **out)
@@ -262,21 +371,51 @@ static int parse_type_spec(Parser *p, TypeSpec *out)
 
 suffix:
     if (peek(p)->kind == TOK_LBRACKET) {
-        const Token *count;
+        long long length = 0;
+        int have_length = 0;
         ++p->pos;
-        if (!expect(p, TOK_INT, "array length", &count) ||
-            !expect(p, TOK_RBRACKET, "']'", NULL)) {
+        if (peek(p)->kind == TOK_INT) {
+            length = peek(p)->int_value;
+            ++p->pos;
+            have_length = 1;
+        } else if (peek(p)->kind == TOK_IDENT) {
+            if (p->pos + 2 < p->count &&
+                p->tokens[p->pos + 1].kind == TOK_DOT &&
+                p->tokens[p->pos + 2].kind == TOK_IDENT) {
+                char combined[256];
+                snprintf(combined, sizeof(combined), "%s.%s",
+                         peek(p)->text, p->tokens[p->pos + 2].text);
+                have_length = const_lookup(p, combined, &length);
+                if (have_length) {
+                    p->pos += 3;
+                }
+            }
+            if (!have_length) {
+                have_length = const_lookup(p, peek(p)->text, &length);
+                if (have_length) {
+                    ++p->pos;
+                }
+            }
+        }
+        if (!have_length) {
+            set_error(p, "line %d: array length must be a constant",
+                      peek(p)->line);
             free(out->struct_name);
             out->struct_name = NULL;
             return 0;
         }
-        if (count->int_value <= 0) {
+        if (!expect(p, TOK_RBRACKET, "']'", NULL)) {
+            free(out->struct_name);
+            out->struct_name = NULL;
+            return 0;
+        }
+        if (length <= 0) {
             set_error(p, "line %d: array length must be positive", token->line);
             free(out->struct_name);
             out->struct_name = NULL;
             return 0;
         }
-        out->array_count = (size_t)count->int_value;
+        out->array_count = (size_t)length;
         if (peek(p)->kind == TOK_LBRACKET) {
             set_error(p, "line %d: multi-dimensional arrays are not supported",
                       token->line);
@@ -505,6 +644,16 @@ static int parse_primary(Parser *p, Expr *out)
         out->kind = EXPR_IDENT;
         out->name = ess_strndup(token->text, strlen(token->text));
         ++p->pos;
+        {
+            long long constant;
+            if (const_lookup(p, out->name, &constant)) {
+                free(out->name);
+                out->name = NULL;
+                out->kind = EXPR_INT;
+                out->int_value = constant;
+                return 1;
+            }
+        }
         if (peek(p)->kind == TOK_LBRACKET) {
             out->kind = EXPR_INDEX;
             ++p->pos;
@@ -523,6 +672,20 @@ static int parse_primary(Parser *p, Expr *out)
             if (!expect(p, TOK_IDENT, "field name after '.'", &field_name)) {
                 free_expr(out);
                 return 0;
+            }
+            if (out->kind == EXPR_IDENT && out->sub == NULL &&
+                out->name != NULL) {
+                char combined[256];
+                long long constant;
+                snprintf(combined, sizeof(combined), "%s.%s",
+                         out->name, field_name->text);
+                if (const_lookup(p, combined, &constant)) {
+                    free(out->name);
+                    out->name = NULL;
+                    out->kind = EXPR_INT;
+                    out->int_value = constant;
+                    return 1;
+                }
             }
             /* Keep `sub` when the base was indexed: pts[1].x becomes FIELD
              * with name=pts, sub=index and field=x. */
@@ -975,6 +1138,7 @@ static int include_in_list(char *const *list, size_t count, const char *path)
 
 static int parse_unit(Parser *parser);
 static int parse_stmt(Parser *p, Stmt *out);
+static int parse_const(Parser *p);
 
 static int parse_use(Parser *p)
 {
@@ -1109,6 +1273,81 @@ static int parse_stmt(Parser *p, Stmt *out)
 
     memset(out, 0, sizeof(*out));
     out->line = token->line;
+
+    if (token->kind == TOK_IDENT && strcmp(token->text, "const") == 0) {
+        if (!parse_const(p)) {
+            return 0;
+        }
+        /* Compile-time only: the declaration emits no runtime code. */
+        out->kind = STMT_BLOCK;
+        return 1;
+    }
+
+    if (token->kind == TOK_IDENT && strcmp(token->text, "switch") == 0) {
+        ++p->pos;
+        out->kind = STMT_SWITCH;
+        if (!expect(p, TOK_LPAREN, "'(' after 'switch'", NULL) ||
+            !parse_expr(p, &out->cond) ||
+            !expect(p, TOK_RPAREN, "')' after switch value", NULL) ||
+            !expect(p, TOK_LBRACE, "'{'", NULL)) {
+            goto stmt_error;
+        }
+        while (peek(p)->kind != TOK_RBRACE) {
+            SwitchCase sc;
+            Stmt holder;
+            memset(&sc, 0, sizeof(sc));
+            memset(&holder, 0, sizeof(holder));
+            sc.line = peek(p)->line;
+            if (peek(p)->kind == TOK_EOF) {
+                set_error(p, "line %d: expected '}'", peek(p)->line);
+                goto stmt_error;
+            }
+            if (peek(p)->kind == TOK_IDENT &&
+                strcmp(peek(p)->text, "case") == 0) {
+                Expr label;
+                ++p->pos;
+                if (!parse_expr(p, &label)) {
+                    goto stmt_error;
+                }
+                if (!const_eval(p, &label, &sc.value)) {
+                    free_expr(&label);
+                    set_error(p, "line %d: case label must be a constant",
+                              sc.line);
+                    goto stmt_error;
+                }
+                free_expr(&label);
+            } else if (peek(p)->kind == TOK_IDENT &&
+                       strcmp(peek(p)->text, "default") == 0) {
+                ++p->pos;
+                sc.is_default = 1;
+            } else {
+                set_error(p, "line %d: expected 'case' or 'default'",
+                          peek(p)->line);
+                goto stmt_error;
+            }
+            if (peek(p)->kind == TOK_COLON) {
+                ++p->pos;
+            } else if (peek(p)->kind == TOK_EQ &&
+                       p->pos + 1 < p->count &&
+                       p->tokens[p->pos + 1].kind == TOK_GT) {
+                p->pos += 2;
+            } else {
+                set_error(p, "line %d: expected '=>' or ':'", peek(p)->line);
+                goto stmt_error;
+            }
+            if (!expect(p, TOK_LBRACE, "'{'", NULL) ||
+                !parse_block_body(p, &holder)) {
+                goto stmt_error;
+            }
+            sc.body = holder.body;
+            sc.body_count = holder.body_count;
+            out->cases = (SwitchCase *)ess_realloc(
+                out->cases, (out->case_count + 1) * sizeof(*out->cases));
+            out->cases[out->case_count++] = sc;
+        }
+        ++p->pos; /* '}' */
+        return 1;
+    }
 
     if (token->kind == TOK_LET || token->kind == TOK_REG) {
         int is_reg = token->kind == TOK_REG;
@@ -1438,6 +1677,7 @@ static int parse_function(Parser *p, int mode, int is_extern)
     Function function;
     const Token *name;
     size_t i;
+    size_t const_base = p->const_count;
 
     memset(&function, 0, sizeof(function));
     function.mode = mode;
@@ -1521,6 +1761,7 @@ static int parse_function(Parser *p, int mode, int is_extern)
         ast_add_stmt(&function, stmt);
     }
     ++p->pos;
+    p->const_count = const_base;
     ast_add_function(p->program, function);
     return 1;
 
@@ -1705,6 +1946,89 @@ struct_error:
     return 0;
 }
 
+static int parse_const(Parser *p)
+{
+    const Token *name;
+    TypeSpec spec;
+    Expr value;
+    long long constant;
+
+    ++p->pos; /* 'const' */
+    if (!expect(p, TOK_IDENT, "constant name", &name) ||
+        !expect(p, TOK_COLON, "':'", NULL) ||
+        !parse_type_spec(p, &spec)) {
+        return 0;
+    }
+    if (spec.type == TYPE_STRUCT || spec.type == TYPE_STR ||
+        spec.type == TYPE_VEC || spec.array_count != 0) {
+        set_error(p, "line %d: constants must be scalar integers", name->line);
+        free(spec.struct_name);
+        return 0;
+    }
+    free(spec.struct_name);
+    if (!expect(p, TOK_EQ, "'='", NULL) || !parse_expr(p, &value)) {
+        return 0;
+    }
+    if (!const_eval(p, &value, &constant)) {
+        free_expr(&value);
+        set_error(p, "line %d: constant initializer is not compile-time",
+                  name->line);
+        return 0;
+    }
+    free_expr(&value);
+    if (!expect(p, TOK_SEMI, "';'", NULL)) {
+        return 0;
+    }
+    return const_add(p, name->text, constant);
+}
+
+static int parse_enum(Parser *p)
+{
+    const Token *name;
+    long long next_value = 0;
+
+    ++p->pos; /* 'enum' */
+    if (!expect(p, TOK_IDENT, "enum name", &name) ||
+        !expect(p, TOK_LBRACE, "'{'", NULL)) {
+        return 0;
+    }
+    while (peek(p)->kind != TOK_RBRACE) {
+        const Token *member;
+        char qualified[256];
+        if (peek(p)->kind == TOK_EOF ||
+            !expect(p, TOK_IDENT, "enumerator name", &member)) {
+            return 0;
+        }
+        if (peek(p)->kind == TOK_EQ) {
+            Expr value;
+            ++p->pos;
+            if (!parse_expr(p, &value)) {
+                return 0;
+            }
+            if (!const_eval(p, &value, &next_value)) {
+                free_expr(&value);
+                set_error(p, "line %d: enumerator value is not compile-time",
+                          member->line);
+                return 0;
+            }
+            free_expr(&value);
+        }
+        snprintf(qualified, sizeof(qualified), "%s.%s", name->text, member->text);
+        if (!const_add(p, qualified, next_value)) {
+            return 0;
+        }
+        next_value = next_value + 1;
+        if (peek(p)->kind == TOK_COMMA) {
+            ++p->pos;
+        }
+    }
+    ++p->pos; /* '}' */
+    if (peek(p)->kind == TOK_SEMI) {
+        ++p->pos;
+    }
+    return 1;
+}
+
 static int parse_unit(Parser *parser)
 {
     while (peek(parser)->kind != TOK_EOF) {
@@ -1772,6 +2096,16 @@ static int parse_unit(Parser *parser)
         } else if (peek(parser)->kind == TOK_IDENT &&
                    strcmp(peek(parser)->text, "struct") == 0) {
             if (!parse_struct(parser)) {
+                return 0;
+            }
+        } else if (peek(parser)->kind == TOK_IDENT &&
+                   strcmp(peek(parser)->text, "const") == 0) {
+            if (!parse_const(parser)) {
+                return 0;
+            }
+        } else if (peek(parser)->kind == TOK_IDENT &&
+                   strcmp(peek(parser)->text, "enum") == 0) {
+            if (!parse_enum(parser)) {
                 return 0;
             }
         } else {
