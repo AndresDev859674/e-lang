@@ -1,0 +1,79 @@
+// const array sizes, enum values (explicit and auto-incrementing), and switch.
+
+const MAX_ITEMS: u64 = 5;
+
+enum State {
+    IDLE = 0,
+    RUNNING = 1,
+    ERROR = 2,
+}
+
+enum Color {
+    RED,
+    GREEN,
+    BLUE,
+}
+
+fn classify(v: u64) -> u64 {
+    switch (v) {
+        case State.IDLE => { ret 10; }
+        case State.RUNNING => { ret 20; }
+        case State.ERROR => { ret 30; }
+        case 9 => { ret 90; }
+        default => { ret 99; }
+    }
+    ret 0;
+}
+
+fn color_name(v: u64) -> u64 {
+    switch (v) {
+        case Color.RED => { ret 1; }
+        case Color.GREEN => { ret 2; }
+        case Color.BLUE => { ret 3; }
+        default => { ret 0; }
+    }
+    ret 0;
+}
+
+fn print_num(v: u64, buf: ptr<u8>) -> u64 {
+    let pos: u64 = 32;
+    if (v == 0) {
+        pos = pos - 1;
+        buf[pos] = 48;
+    }
+    while (v != 0) {
+        pos = pos - 1;
+        buf[pos] = 48 + (v % 10);
+        v = v / 10;
+    }
+    sys_write(1, buf + pos, 32 - pos);
+    sys_write(1, " ", 1);
+    ret 0;
+}
+
+fn main() -> u64 {
+    let arr: u64[MAX_ITEMS];
+    let i: u64 = 0;
+    while (i < MAX_ITEMS) {
+        arr[i] = i * 2;
+        i = i + 1;
+    }
+    let total: u64 = 0;
+    i = 0;
+    while (i < MAX_ITEMS) {
+        total = total + arr[i];
+        i = i + 1;
+    }
+
+    arena 64 {
+        let buf: ptr<u8> = alloc(32);
+        print_num(total, buf);                    // 20
+        print_num(classify(State.RUNNING), buf);  // 20
+        print_num(classify(9), buf);              // 90
+        print_num(classify(123), buf);            // 99
+        print_num(color_name(Color.BLUE), buf);   // 3
+        print_num(Color.GREEN, buf);              // 1
+        sys_write(1, "\n", 1);
+    }
+    ret 0;
+}

@@ -354,6 +354,8 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | **Functions** | `fn name(a: u64, b: u64) -> u64 { ... }` declarations, typed parameters, nested calls, recursion, and `-`/`!`/`~` unary operators. |
 | **Extern C ABI** | `extern fn SDL_Init(flags: u32) -> u32;` bodyless declarations, `extern` assembly symbols, and `-l<lib>`/`-L<path>` dynamic linking against native shared libraries. |
 | **Direct emitter** | `-nn` / `--no-nasm` encodes x86-64 machine code in-process and writes ELF64 or PE32+ directly, with no external assembler or linker. |
+| **Constants & enums** | `const MAX: u64 = 64;` at top level or locally, `enum State { IDLE = 0, RUNNING, ERROR }`, and qualified access such as `State.RUNNING`. |
+| **Switch** | `switch (v) { case State.IDLE => { ... } case 1 => { ... } default => { ... } }`, with duplicate case labels rejected. |
 | **Control flow** | `if`/`else`, `while`, comparisons, arithmetic (`+ - * / %`), shifts and bitwise operators (`<< >> & | ^`). |
 | **Syscalls** | `sys_write`, `sys_open`, `sys_read`, `sys_close`, `sys_run`, `argc`, `argv`, `rdtsc`, and TCP: `sys_socket`, `sys_bind`, `sys_listen`, `sys_accept`, `sys_setsockopt`. |
 | **E//VM** | Portable stack-machine bytecode (`.essb`) executed by `essvm`; arenas, indexed memory, strings, `sys_write`, `+`/`-`, and bit packing. |
@@ -389,6 +391,7 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | `examples/fn_calls_test.ess` | parameters, nested calls, recursion, unary `- ! ~` | `30 55 3628800 7 18446744073709551615 1 0` |
 | `examples/extern_fn_test.ess` | `extern fn` + `-lhelper_fn` shared library | `extern ok` |
 | `examples/structs_arrays_test.ess` | structs, `sizeof`, `ptr<Struct>`, fixed arrays, scaled indexing | `30 42 49 99 7 16 8 32 173` then `E//` |
+| `examples/enum_const_switch_test.ess` | `const` array sizes, `enum` values, `switch` | `20 20 90 99 3 1` |
 | `demos/project_demo/` | `build.ess` + `main.ess` + `math_utils.ess` | `6 120` via `essc build` |
 
 Concrete outputs:
@@ -615,17 +618,17 @@ These limits are documented with workarounds in the relevant chapters. They are 
 
 ## Security
 
-E// compiles and runs native code and is not a sandbox. See [`SECURITY.md`](SECURITY.rst) for the memory-safety model, threat models for untrusted `.ess`/`.essb` input, and private vulnerability reporting.
-
----
+E// compiles and runs native code and is not a sandbox. See [`SECURITY.md`](SECURITY.md) for the memory-safety model, threat models for untrusted `.ess`/`.essb` input, and private vulnerability reporting.
 
 ## Status
 
-<p align="center">
-   <a href="https://github.com/AndresDev859674/e-lang/actions/workflows/main.yml"><img alt="Build Status" src="https://shields.io/github/actions/workflow/status/AndresDev859674/e-lang/main.yml?branch=master&style=flat&labelColor=111111&logo=github&logoColor=grey"></a>
-</p>
+- **CI Pipeline:** (Github) <a href="https://github.com/AndresDev859674/e-lang/actions/workflows/main.yml"><img alt="Build Status" src="https://shields.io/github/actions/workflow/status/AndresDev859674/e-lang/main.yml?branch=master&style=flat&labelColor=111111&logo=github&logoColor=grey"></a>
+- **Static Security Analysis:** (Github:CodeQL) <a href="https://github.com/AndresDev859674/e-lang/actions/workflows/github-code-scanning/codeql"><img alt="Build Status" src="https://shields.io/github/actions/workflow/status/AndresDev859674/e-lang/github-code-scanning/codeql?branch=master&label=CodeQL&style=flat&labelColor=111111&logo=github&logoColor=grey"></a>
+- **Arch Linux Package:** <a href="https://aur.archlinux.org/packages/essc-git"><img alt="Build Status" src="https://shields.io/aur/version/essc-git?style=flat&labelColor=111111&color=grey&logo=archlinux&logoColor=1793D1"></a>
+- **Releases & Nightly Builds:** (Github) <a href="https://github.com/AndresDev859674/e-lang/releases"><img alt="Build Status" src="https://shields.io/github/v/release/AndresDev859674/e-lang?include_prereleases&style=flat&label=release&labelColor=111111&color=grey&logo=github&logoColor=grey"></a>
+- **Compiler Architecture:** 12 native targets (`x86_64`, `x86_32`, `x86_16`, `arm32`, `riscv64`, `win32`/`win64`, `mips32`/`64`, `ppc32`/`64`) + portable stack bytecode VM (`essvm`)
 
-
+---
 
 ## License
 

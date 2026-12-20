@@ -23,6 +23,8 @@ typedef enum {
     OP_NEG,             /* a = src, b = dst */
     OP_NOT,             /* a = src, b = dst (logical) */
     OP_BNOT,            /* a = src, b = dst (bitwise) */
+    OP_JMP,             /* a = target pc */
+    OP_JE,              /* a = slot, b = immediate, c = target pc */
     OP_CALL,            /* a = entry pc, b = arg base, c = arg count, d = dest */
     OP_FRET,            /* a = value slot; returns from the current function */
     OP_WRITE,           /* a = fd slot, b = ptr slot, c = len slot */

@@ -438,6 +438,25 @@ int vm_run(const Bytecode *bc, int *exit_code, char *err, size_t err_size)
             *q = ~*p;
             break;
 
+        case OP_JMP:
+            if (instr->a < 0 || (size_t)instr->a >= bc->count) {
+                snprintf(err, err_size, "jump target out of range");
+                return 0;
+            }
+            vm.pc = (size_t)instr->a;
+            break;
+
+        case OP_JE:
+            if (!slot_ptr(&vm, instr->a, &p, err, err_size)) return 0;
+            if (*p == instr->b) {
+                if (instr->c < 0 || (size_t)instr->c >= bc->count) {
+                    snprintf(err, err_size, "jump target out of range");
+                    return 0;
+                }
+                vm.pc = (size_t)instr->c;
+            }
+            break;
+
         case OP_CALL: {
             long long i;
             if (vm.depth >= VM_MAX_CALL_DEPTH) {

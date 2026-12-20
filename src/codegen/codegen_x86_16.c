@@ -769,6 +769,50 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
         fprintf(out, "%s:\n", end);
         break;
     }
+
+    case STMT_SWITCH: {
+        unsigned long id = ++label_counter;
+        char end[32];
+        int default_index = -1;
+        snprintf(end, sizeof(end), ".Lswitch_end_%lu", id);
+        emit_expr(out, &stmt->cond, "ax");
+        for (i = 0; i < stmt->case_count; ++i) {
+            if (stmt->cases[i].is_default) {
+                default_index = (int)i;
+                continue;
+            }
+            fprintf(out, "    cmp ax, %u\n",
+                    (unsigned int)(stmt->cases[i].value & 0xFFFF));
+            fprintf(out, "    je .Lswitch_case_%lu_%zu\n", id, i);
+        }
+        if (default_index >= 0) {
+            fprintf(out, "    jmp .Lswitch_default_%lu\n", id);
+        } else {
+            fprintf(out, "    jmp %s\n", end);
+        }
+        for (i = 0; i < stmt->case_count; ++i) {
+            if (stmt->cases[i].is_default) {
+                fprintf(out, ".Lswitch_default_%lu:\n", id);
+            } else {
+                fprintf(out, ".Lswitch_case_%lu_%zu:\n", id, i);
+            }
+            if (stmt->cases[i].stack_bytes > 0) {
+                fprintf(out, "    sub sp, %zu\n", stmt->cases[i].stack_bytes);
+            }
+            {
+                size_t s;
+                for (s = 0; s < stmt->cases[i].body_count; ++s) {
+                    emit_stmt(out, &stmt->cases[i].body[s]);
+                }
+            }
+            if (stmt->cases[i].stack_bytes > 0) {
+                fprintf(out, "    add sp, %zu\n", stmt->cases[i].stack_bytes);
+            }
+            fprintf(out, "    jmp %s\n", end);
+        }
+        fprintf(out, "%s:\n", end);
+        break;
+    }
     }
 }
 

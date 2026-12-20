@@ -190,6 +190,14 @@ static void ast_free_stmt(Stmt *stmt)
         ast_free_stmt(&stmt->else_body[i]);
     }
     free(stmt->else_body);
+    for (i = 0; i < stmt->case_count; ++i) {
+        size_t j;
+        for (j = 0; j < stmt->cases[i].body_count; ++j) {
+            ast_free_stmt(&stmt->cases[i].body[j]);
+        }
+        free(stmt->cases[i].body);
+    }
+    free(stmt->cases);
 }
 
 static void ast_free_function(Function *function)

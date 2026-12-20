@@ -23,7 +23,7 @@ VM_OBJECTS := $(BUILD_DIR)/vm/essvm.o $(BUILD_DIR)/vm/vm.o \
 
 .PHONY: all clean test bootstrap advanced test-advanced test-endian \
         test-targets test-cross test-x86-16 test-arm32 test-riscv64 \
-        test-apps test-comments test-use test-build-sys test-tools test-extern test-sdl test-no-nasm test-structs-cross test-mips-ppc test-win32 test-win64 test-mips-ppc-asm
+        test-apps test-comments test-use test-build-sys test-tools test-extern test-sdl test-no-nasm test-structs-cross test-switch-cross test-mips-ppc test-win32 test-win64 test-mips-ppc-asm
 
 all: $(TARGET) $(VM_TARGET)
 
@@ -231,6 +231,11 @@ test-no-nasm: $(TARGET)
 	  actual="$$($(BUILD_DIR)/structs_nn)" && \
 	  test "$$actual" = "$$expected" && \
 	  echo "No-NASM test passed: structs/arrays"
+	@./$(TARGET) -nn examples/enum_const_switch_test.ess -o $(BUILD_DIR)/enum_nn && \
+	  expected="$$(printf '20 20 90 99 3 1 ')" && \
+	  actual="$$($(BUILD_DIR)/enum_nn)" && \
+	  test "$$actual" = "$$expected" && \
+	  echo "No-NASM test passed: const/enum/switch"
 	@./$(TARGET) -nn --target=win64 examples/hello.ess -o $(BUILD_DIR)/hello_nn.exe && \
 	  test "$$(od -An -tx1 -N2 $(BUILD_DIR)/hello_nn.exe | tr -d ' \n')" = "4d5a" && \
 	  echo "No-NASM test passed: win64 PE32+ (MZ signature)"
@@ -301,6 +306,11 @@ test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments test-use test-bui
 	  actual="$$($(BUILD_DIR)/structs_arrays_test)" && \
 	  test "$$actual" = "$$expected" && \
 	  echo "Struct/array test passed: sizeof, fields, arena ptr<Struct>, scaled arrays"
+	@./$(TARGET) examples/enum_const_switch_test.ess -o $(BUILD_DIR)/enum_const_switch_test && \
+	  expected="$$(printf '20 20 90 99 3 1 ')" && \
+	  actual="$$($(BUILD_DIR)/enum_const_switch_test)" && \
+	  test "$$actual" = "$$expected" && \
+	  echo "Const/enum/switch test passed: array sizes, enum values, switch dispatch"
 	@if ./$(TARGET) examples/fail_low_high.ess -o $(BUILD_DIR)/fail_low_high 2>$(BUILD_DIR)/fail_low_high.err; then \
 	  echo "examples/fail_low_high.ess was not rejected"; exit 1; \
 	fi && test "$$(wc -l < $(BUILD_DIR)/fail_low_high.err)" -eq 1 && \
@@ -487,7 +497,22 @@ test-structs-cross: $(TARGET)
 	  fi; \
 	done
 
-test-cross: test-targets test-win32 test-win64 test-x86-16 test-arm32 test-riscv64 test-mips-ppc-asm test-structs-cross
+# const/enum/switch exercise 64-bit values too.
+test-switch-cross: $(TARGET)
+	@mkdir -p $(BUILD_DIR)/targets
+	@for t in x86_64-linux x86_64-freestanding riscv64 mips64 ppc64 win64; do \
+	  out=$(BUILD_DIR)/targets/switch_$$t; \
+	  rm -f $$out.asm $$out.exe.asm; \
+	  if ./$(TARGET) --target=$$t --emit-asm examples/enum_const_switch_test.ess \
+	    -o $$out; then :; fi; \
+	  if [ -s $$out.asm ] || [ -s $$out.exe.asm ]; then \
+	    echo "Target $$t: const/enum/switch assembly generated"; \
+	  else \
+	    echo "Target $$t: const/enum/switch assembly missing"; exit 1; \
+	  fi; \
+	done
+
+test-cross: test-targets test-win32 test-win64 test-x86-16 test-arm32 test-riscv64 test-mips-ppc-asm test-structs-cross test-switch-cross
 	@if ./$(TARGET) --target=arm32 tests/fail_wrong_register.ess \
 	  -o $(BUILD_DIR)/bad_register > $(BUILD_DIR)/bad_register.err 2>&1; then \
 	  echo "x86 register was accepted on arm32"; exit 1; \

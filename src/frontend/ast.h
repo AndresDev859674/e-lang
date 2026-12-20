@@ -150,6 +150,15 @@ typedef struct Expr {
 
 typedef struct Stmt Stmt;
 
+typedef struct {
+    int is_default;
+    long long value;            /* resolved constant case label */
+    Stmt *body;
+    size_t body_count;
+    size_t stack_bytes;
+    int line;
+} SwitchCase;
+
 typedef enum {
     STMT_LET = 0,
     STMT_REG,
@@ -166,7 +175,8 @@ typedef enum {
     STMT_RAW,
     STMT_ASM,
     STMT_IF,
-    STMT_WHILE
+    STMT_WHILE,
+    STMT_SWITCH
 } StmtKind;
 
 struct Stmt {
@@ -213,6 +223,8 @@ struct Stmt {
     int base_is_ptr;            /* ASSIGN field: base holds a pointer */
     int extern_call;            /* CALL: callee is an extern fn */
     size_t stride;              /* INDEX_SET: element stride in bytes */
+    SwitchCase *cases;          /* SWITCH: case clauses */
+    size_t case_count;          /* SWITCH: case clauses */
     int line;
 };
 
