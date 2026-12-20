@@ -243,6 +243,11 @@ static int emit_expr(Ctx *ctx, const Expr *expr, long long dst,
         break;
     }
 
+    case EXPR_STRUCT_LIT:
+    case EXPR_ARRAY_LIT:
+        snprintf(err, err_size, "bytecode: aggregate literals are not supported");
+        return 0;
+
     case EXPR_SIZEOF:
         bytecode_emit(bc, OP_CONST, (long long)expr->type_size, dst, 0, 0);
         break;

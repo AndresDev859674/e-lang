@@ -146,6 +146,12 @@ static void ast_free_expr(Expr *expr)
         free(expr->items[i]);
     }
     free(expr->items);
+    for (i = 0; i < expr->item_count; ++i) {
+        if (expr->item_names != NULL) {
+            free(expr->item_names[i]);
+        }
+    }
+    free(expr->item_names);
     for (i = 0; i < expr->arg_count; ++i) {
         ast_free_expr(expr->args[i]);
         free(expr->args[i]);
@@ -198,6 +204,7 @@ static void ast_free_stmt(Stmt *stmt)
         free(stmt->cases[i].body);
     }
     free(stmt->cases);
+    free(stmt->inits);
 }
 
 static void ast_free_function(Function *function)

@@ -1,0 +1,80 @@
+// Aggregate literal initializers: struct literals (full and partial),
+// array literals with zero padding, nested struct + array literals, and
+// const/enum values inside initializers.
+
+const BASE: u64 = 5;
+
+enum Mode {
+    OFF = 0,
+    ON = 1,
+}
+
+struct Vec2 {
+    x: u64,
+    y: u64,
+}
+
+struct Inner {
+    a: u64,
+    b: u64,
+}
+
+struct Outer {
+    inner: Inner,
+    nums: u64[3],
+    tag: u64,
+}
+
+struct Config {
+    mode: u64,
+    limit: u64,
+}
+
+fn sum_inner(p: ptr<Inner>) -> u64 {
+    ret p.a + p.b;
+}
+
+fn sum3(p: ptr<u64>) -> u64 {
+    ret p[0] + p[1] + p[2];
+}
+
+fn inspect(p: ptr<Outer>) -> u64 {
+    ret sum_inner(p.inner) + sum3(p.nums) + p.tag;
+}
+
+fn print_num(v: u64, buf: ptr<u8>) -> u64 {
+    let pos: u64 = 32;
+    if (v == 0) {
+        pos = pos - 1;
+        buf[pos] = 48;
+    }
+    while (v != 0) {
+        pos = pos - 1;
+        buf[pos] = 48 + (v % 10);
+        v = v / 10;
+    }
+    sys_write(1, buf + pos, 32 - pos);
+    sys_write(1, " ", 1);
+    ret 0;
+}
+
+fn main() -> u64 {
+    let v: Vec2 = Vec2 { y: 20 };          // x is zero-filled
+    let a: u64[4] = [1, 2];                // trailing elements are zero
+    let o: Outer = Outer {
+        inner: Inner { a: BASE, b: 6 },
+        nums: [10, 20, 30],
+        tag: 100,
+    };
+    let cfg: Config = Config { mode: Mode.ON, limit: BASE + 3 };
+
+    arena 64 {
+        let buf: ptr<u8> = alloc(32);
+        print_num(inspect(o), buf);               // 171
+        print_num(v.x + v.y, buf);                 // 20
+        print_num(a[0] + a[1] + a[2] + a[3], buf); // 3
+        print_num(cfg.mode + cfg.limit, buf);      // 9
+        sys_write(1, "\n", 1);
+    }
+    ret 0;
+}

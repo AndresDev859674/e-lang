@@ -976,6 +976,13 @@ static int check_expr(Ctx *ctx, Expr *expr, char *err, size_t err_size)
         return 1;
     }
 
+    case EXPR_STRUCT_LIT:
+    case EXPR_ARRAY_LIT:
+        set_error(err, err_size,
+                  "line %d: aggregate literal is only supported in a let initializer",
+                  expr->line);
+        return 0;
+
     case EXPR_UNARY:
         if (!check_expr(ctx, expr->sub, err, err_size)) {
             return 0;
@@ -1045,6 +1052,148 @@ static int check_expr(Ctx *ctx, Expr *expr, char *err, size_t err_size)
     return 1;
 }
 
+static int flatten_struct_init(Ctx *ctx, Expr *lit, const StructDef *def,
+                               size_t base, Stmt *stmt,
+                               char *err, size_t err_size);
+static int flatten_array_init(Ctx *ctx, Expr *lit, EssType elem_type,
+                              const StructDef *elem_sd, size_t elem_size,
+                              size_t count, int width, int endian,
+                              size_t base, Stmt *stmt,
+                              char *err, size_t err_size);
+
+static int add_init_store(Stmt *stmt, size_t offset, Expr *value,
+                          int width, int endian, int elem_size)
+{
+    stmt->inits = (InitStore *)ess_realloc(
+        stmt->inits, (stmt->init_count + 1) * sizeof(*stmt->inits));
+    stmt->inits[stmt->init_count].offset = offset;
+    stmt->inits[stmt->init_count].value = value;
+    stmt->inits[stmt->init_count].width = width;
+    stmt->inits[stmt->init_count].endian = endian;
+    stmt->inits[stmt->init_count].elem_size = elem_size;
+    ++stmt->init_count;
+    return 1;
+}
+
+static int flatten_struct_init(Ctx *ctx, Expr *lit, const StructDef *def,
+                               size_t base, Stmt *stmt,
+                               char *err, size_t err_size)
+{
+    size_t i;
+    size_t j;
+
+    if (lit->kind != EXPR_STRUCT_LIT) {
+        set_error(err, err_size,
+                  "line %d: expected a '%s' struct literal",
+                  lit->line, def->name);
+        return 0;
+    }
+    if (lit->name != NULL && strcmp(lit->name, def->name) != 0) {
+        set_error(err, err_size,
+                  "line %d: literal is '%s', expected '%s'",
+                  lit->line, lit->name, def->name);
+        return 0;
+    }
+    lit->struct_def = def;
+    lit->type = TYPE_STRUCT;
+    lit->type_size = def->size;
+    lit->elem_size = (int)def->size;
+    for (i = 0; i < lit->item_count; ++i) {
+        StructField *field = find_struct_field(def, lit->item_names[i]);
+        size_t offset;
+        if (field == NULL) {
+            set_error(err, err_size,
+                      "line %d: struct '%s' has no field '%s'",
+                      lit->line, def->name, lit->item_names[i]);
+            return 0;
+        }
+        for (j = 0; j < i; ++j) {
+            if (strcmp(lit->item_names[j], lit->item_names[i]) == 0) {
+                set_error(err, err_size,
+                          "line %d: duplicate field '%s' in '%s' literal",
+                          lit->line, lit->item_names[i], def->name);
+                return 0;
+            }
+        }
+        offset = base + field->offset;
+        if (field->type == TYPE_STRUCT) {
+            if (!flatten_struct_init(ctx, lit->items[i], field->struct_def,
+                                     offset, stmt, err, err_size)) {
+                return 0;
+            }
+        } else if (field->array_count > 0) {
+            if (!flatten_array_init(ctx, lit->items[i], field->type,
+                                    field->struct_def, field->elem_size,
+                                    field->array_count, field->width,
+                                    resolve_endian(ctx, field->endian),
+                                    offset, stmt, err, err_size)) {
+                return 0;
+            }
+        } else {
+            if (!check_expr(ctx, lit->items[i], err, err_size)) {
+                return 0;
+            }
+            if (!add_init_store(stmt, offset, lit->items[i], field->width,
+                                resolve_endian(ctx, field->endian),
+                                (int)field->size)) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+static int flatten_array_init(Ctx *ctx, Expr *lit, EssType elem_type,
+                              const StructDef *elem_sd, size_t elem_size,
+                              size_t count, int width, int endian,
+                              size_t base, Stmt *stmt,
+                              char *err, size_t err_size)
+{
+    size_t i;
+
+    if (lit->kind != EXPR_ARRAY_LIT) {
+        set_error(err, err_size, "line %d: expected an array literal",
+                  lit->line);
+        return 0;
+    }
+    if (lit->item_count > count) {
+        set_error(err, err_size,
+                  "line %d: array literal has %zu elements, maximum is %zu",
+                  lit->line, lit->item_count, count);
+        return 0;
+    }
+    lit->array_count = count;
+    lit->elem_size = (int)elem_size;
+    lit->type_size = elem_size * count;
+    for (i = 0; i < lit->item_count; ++i) {
+        Expr *item = lit->items[i];
+        size_t offset = base + i * elem_size;
+        if (elem_sd != NULL) {
+            if (!flatten_struct_init(ctx, item, elem_sd, offset, stmt,
+                                     err, err_size)) {
+                return 0;
+            }
+        } else {
+            if (item->kind == EXPR_ARRAY_LIT ||
+                item->kind == EXPR_STRUCT_LIT) {
+                set_error(err, err_size,
+                          "line %d: nested aggregate literal does not match the element type",
+                          item->line);
+                return 0;
+            }
+            if (!check_expr(ctx, item, err, err_size)) {
+                return 0;
+            }
+            if (!add_init_store(stmt, offset, item, width, endian,
+                                (int)elem_size)) {
+                return 0;
+            }
+        }
+    }
+    (void)elem_type;
+    return 1;
+}
+
 static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
                          size_t *out_stack_bytes, int arena_scope,
                          char *err, size_t err_size)
@@ -1094,14 +1243,23 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
             block_slots = slots_for_size(type_size);
             stmt->block_slots = block_slots;
 
+            stmt->endian = resolve_endian(ctx, stmt->endian);
             if (stmt->initialized) {
-                if (stmt->array_count > 0 || stmt->type == TYPE_STRUCT) {
-                    set_error(err, err_size,
-                              "line %d: aggregate initializers are not supported",
-                              stmt->line);
-                    return 0;
-                }
-                if (stmt->type == TYPE_STR) {
+                if (stmt->array_count > 0) {
+                    if (!flatten_array_init(ctx, &stmt->value, stmt->type,
+                                            sd, index_size, stmt->array_count,
+                                            stmt->width, stmt->endian, 0,
+                                            stmt, err, err_size)) {
+                        return 0;
+                    }
+                    stmt->initialized = 0; /* zero-fill then apply stores */
+                } else if (stmt->type == TYPE_STRUCT) {
+                    if (!flatten_struct_init(ctx, &stmt->value, sd, 0,
+                                             stmt, err, err_size)) {
+                        return 0;
+                    }
+                    stmt->initialized = 0; /* zero-fill then apply stores */
+                } else if (stmt->type == TYPE_STR) {
                     if (!check_high(ctx, stmt->line, "str", err, err_size)) {
                         return 0;
                     }
@@ -1119,7 +1277,6 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
                     return 0;
                 }
             }
-            stmt->endian = resolve_endian(ctx, stmt->endian);
             stmt->slot = alloc_slots(ctx, block_slots);
             declare(ctx, stmt->name, stmt->type, stmt->slot,
                     stmt->initialized ? expr_owner(&stmt->value) : -1,

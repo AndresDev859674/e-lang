@@ -311,6 +311,11 @@ test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments test-use test-bui
 	  actual="$$($(BUILD_DIR)/enum_const_switch_test)" && \
 	  test "$$actual" = "$$expected" && \
 	  echo "Const/enum/switch test passed: array sizes, enum values, switch dispatch"
+	@./$(TARGET) examples/aggregate_init_test.ess -o $(BUILD_DIR)/aggregate_init_test && \
+	  expected="$$(printf '171 20 3 9 ')" && \
+	  actual="$$($(BUILD_DIR)/aggregate_init_test)" && \
+	  test "$$actual" = "$$expected" && \
+	  echo "Aggregate init test passed: struct/array literals, nested and partial"
 	@if ./$(TARGET) examples/fail_low_high.ess -o $(BUILD_DIR)/fail_low_high 2>$(BUILD_DIR)/fail_low_high.err; then \
 	  echo "examples/fail_low_high.ess was not rejected"; exit 1; \
 	fi && test "$$(wc -l < $(BUILD_DIR)/fail_low_high.err)" -eq 1 && \
@@ -485,16 +490,18 @@ test-mips-ppc: test-mips-ppc-asm
 # keep their documented 64-bit restrictions.
 test-structs-cross: $(TARGET)
 	@mkdir -p $(BUILD_DIR)/targets
-	@for t in x86_64-linux x86_64-freestanding riscv64 mips64 ppc64 win64; do \
-	  out=$(BUILD_DIR)/targets/structs_$$t; \
-	  rm -f $$out.asm $$out.exe.asm; \
-	  if ./$(TARGET) --target=$$t --emit-asm examples/structs_arrays_test.ess \
-	    -o $$out; then :; fi; \
-	  if [ -s $$out.asm ] || [ -s $$out.exe.asm ]; then \
-	    echo "Target $$t: struct/array assembly generated"; \
-	  else \
-	    echo "Target $$t: struct/array assembly missing"; exit 1; \
-	  fi; \
+	@for f in structs_arrays_test aggregate_init_test; do \
+	  for t in x86_64-linux x86_64-freestanding riscv64 mips64 ppc64 win64; do \
+	    out=$(BUILD_DIR)/targets/$${f}_$$t; \
+	    rm -f $$out.asm $$out.exe.asm; \
+	    if ./$(TARGET) --target=$$t --emit-asm examples/$$f.ess \
+	      -o $$out; then :; fi; \
+	    if [ -s $$out.asm ] || [ -s $$out.exe.asm ]; then \
+	      echo "Target $$t ($$f): aggregate assembly generated"; \
+	    else \
+	      echo "Target $$t ($$f): aggregate assembly missing"; exit 1; \
+	    fi; \
+	  done; \
 	done
 
 # const/enum/switch exercise 64-bit values too.

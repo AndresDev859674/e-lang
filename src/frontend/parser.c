@@ -160,6 +160,12 @@ static void free_expr(Expr *expr)
         free(expr->items[i]);
     }
     free(expr->items);
+    for (i = 0; i < expr->item_count; ++i) {
+        if (expr->item_names != NULL) {
+            free(expr->item_names[i]);
+        }
+    }
+    free(expr->item_names);
     for (i = 0; i < expr->arg_count; ++i) {
         free_expr(expr->args[i]);
         free(expr->args[i]);
@@ -212,6 +218,7 @@ static void free_stmt_content(Stmt *stmt)
         free(stmt->cases[i].body);
     }
     free(stmt->cases);
+    free(stmt->inits);
 }
 
 static int expect(Parser *p, TokenKind kind, const char *what, const Token **out)
@@ -523,6 +530,33 @@ static int parse_primary(Parser *p, Expr *out)
         return 1;
     }
 
+    if (token->kind == TOK_LBRACKET) {
+        out->kind = EXPR_ARRAY_LIT;
+        ++p->pos;
+        if (peek(p)->kind != TOK_RBRACKET) {
+            for (;;) {
+                Expr *item = (Expr *)ess_malloc(sizeof(*item));
+                if (!parse_expr(p, item)) {
+                    free(item);
+                    free_expr(out);
+                    return 0;
+                }
+                out->items = (Expr **)ess_realloc(
+                    out->items, (out->item_count + 1) * sizeof(*out->items));
+                out->items[out->item_count++] = item;
+                if (peek(p)->kind != TOK_COMMA) {
+                    break;
+                }
+                ++p->pos;
+            }
+        }
+        if (!expect(p, TOK_RBRACKET, "']'", NULL)) {
+            free_expr(out);
+            return 0;
+        }
+        return 1;
+    }
+
     if (token->kind == TOK_INT) {
         out->kind = EXPR_INT;
         out->int_value = token->int_value;
@@ -653,6 +687,49 @@ static int parse_primary(Parser *p, Expr *out)
                 out->int_value = constant;
                 return 1;
             }
+        }
+        if (peek(p)->kind == TOK_LBRACE &&
+            ast_find_struct(p->program, out->name) != NULL) {
+            out->kind = EXPR_STRUCT_LIT;
+            ++p->pos; /* '{' */
+            if (peek(p)->kind != TOK_RBRACE) {
+                for (;;) {
+                    const Token *field_name;
+                    Expr *item;
+                    if (!expect(p, TOK_IDENT, "field name", &field_name) ||
+                        !expect(p, TOK_COLON, "':' after field name", NULL)) {
+                        free_expr(out);
+                        return 0;
+                    }
+                    item = (Expr *)ess_malloc(sizeof(*item));
+                    if (!parse_expr(p, item)) {
+                        free(item);
+                        free_expr(out);
+                        return 0;
+                    }
+                    out->items = (Expr **)ess_realloc(
+                        out->items, (out->item_count + 1) * sizeof(*out->items));
+                    out->items[out->item_count] = item;
+                    out->item_names = (char **)ess_realloc(
+                        out->item_names,
+                        (out->item_count + 1) * sizeof(*out->item_names));
+                    out->item_names[out->item_count] =
+                        ess_strndup(field_name->text, strlen(field_name->text));
+                    ++out->item_count;
+                    if (peek(p)->kind != TOK_COMMA) {
+                        break;
+                    }
+                    ++p->pos;
+                    if (peek(p)->kind == TOK_RBRACE) {
+                        break;
+                    }
+                }
+            }
+            if (!expect(p, TOK_RBRACE, "'}' after struct literal", NULL)) {
+                free_expr(out);
+                return 0;
+            }
+            return 1;
         }
         if (peek(p)->kind == TOK_LBRACKET) {
             out->kind = EXPR_INDEX;

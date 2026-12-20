@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 164 314" width="164" height="314" shape-rendering="geometricPrecision">
+    <rect x="0" y="0" width="164" height="314" fill="#732219" />
+
+    <polygon points="0,0 92,0 64,68 0,56" fill="#8C2A20" />
+    <polygon points="92,0 164,0 164,62 114,74 64,68" fill="#A33529" />
+    <polygon points="0,56 64,68 48,136 0,124" fill="#5E1A13" />
+    <polygon points="64,68 114,74 102,144 48,136" fill="#85271E" />
+    <polygon points="114,74 164,62 164,138 102,144" fill="#6B1E16" />
+    <polygon points="0,124 48,136 38,208 0,196" fill="#78231A" />
+    <polygon points="48,136 102,144 92,216 38,208" fill="#541610" />
+    <polygon points="102,144 164,138 164,212 92,216" fill="#962E24" />
+    <polygon points="0,196 38,208 58,268 0,268" fill="#5E1A13" />
+    <polygon points="38,208 92,216 112,268 58,268" fill="#7D251B" />
+    <polygon points="92,216 164,212 164,268 112,268" fill="#541610" />
+    <polygon points="0,268 58,268 44,314 0,314" fill="#6B1E16" />
+    <polygon points="58,268 112,268 124,314 44,314" fill="#5E1A13" />
+    <polygon points="112,268 164,268 164,314 124,314" fill="#78231A" />
+
+    <g transform="translate(8.4, 154) scale(0.46)">
+        <polygon points="74,116 68,46 124,78" fill="#E55849" />
+        <polygon points="82,108 78,60 116,82" fill="#3B100B" />
+        <polygon points="246,116 252,46 196,78" fill="#C84638" />
+        <polygon points="238,108 242,60 204,82" fill="#3B100B" />
+
+        <polygon points="124,78 160,70 196,78 246,116 246,132 74,132 74,116" fill="#FF6B5B" />
+        <polygon points="124,78 160,70 160,114 114,112" fill="#FF9E92" />
+        <polygon points="160,70 196,78 206,112 160,114" fill="#FF8577" />
+        <polygon points="74,116 124,78 114,112 74,132" fill="#FF8577" />
+        <polygon points="246,116 196,78 206,112 246,132" fill="#FF6B5B" />
+        <polygon points="114,112 160,114 160,132 108,132" fill="#FF8577" />
+        <polygon points="160,114 206,112 212,132 160,132" fill="#FF6B5B" />
+
+        <polygon points="148,73 154,72 151,102" fill="#3B100B" />
+        <polygon points="172,73 166,72 169,102" fill="#3B100B" />
+    </g>
+
+    <g id="pote-basura">
+        <polygon points="24,214 82,214 82,226 26,226" fill="#E6ECEF" />
+        <polygon points="82,214 140,214 138,226 82,226" fill="#CBD5DB" />
+        <polygon points="30,226 134,226 132,231 32,231" fill="#4A555E" opacity="0.45" />
+
+        <polygon points="30,226 82,226 82,314 40,314" fill="#DCE4E8" />
+        <polygon points="82,226 134,226 124,314 82,314" fill="#B6C2C9" />
+        <polygon points="30,226 82,270 40,314" fill="#CFD9DF" />
+        <polygon points="134,226 82,270 124,314" fill="#A3B1B9" />
+
+        <polygon points="51,239 57,239 60,302 54,302" fill="#525D66" />
+        <polygon points="79,239 85,239 85,302 79,302" fill="#454F57" />
+        <polygon points="107,239 113,239 110,302 104,302" fill="#384148" />
+    </g>
+
+    <g id="patas-gato">
+        <polygon points="40,211 60,211 62,228 38,228" fill="#FF9E92" />
+        <polygon points="50,211 60,211 62,228 50,228" fill="#FF8577" />
+        <line x1="45" y1="219" x2="45" y2="228" stroke="#3B100B" stroke-width="2" stroke-linecap="round" />
+        <line x1="54" y1="219" x2="54" y2="228" stroke="#3B100B" stroke-width="2" stroke-linecap="round" />
+
+        <polygon points="104,211 124,211 126,228 102,228" fill="#FF8577" />
+        <polygon points="114,211 124,211 126,228 114,228" fill="#FF6B5B" />
+        <line x1="110" y1="219" x2="110" y2="228" stroke="#3B100B" stroke-width="2" stroke-linecap="round" />
+        <line x1="119" y1="219" x2="119" y2="228" stroke="#3B100B" stroke-width="2" stroke-linecap="round" />
+    </g>
+</svg>

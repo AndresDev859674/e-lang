@@ -341,6 +341,8 @@ Structs and fixed arrays
 - ``T[N]`` declares an array of ``N`` elements. ``arr[i]`` and ``ptr[i]`` are element-scaled, and ``pts[i].field`` combines both.
 - An array identifier decays to the address of its first element when passed to a function expecting ``ptr<T>``.
 - Aggregate initializers, whole-struct assignment, and struct return-by-value are not supported; assign fields or elements individually. The bytecode backend rejects struct and array values.
+- Aggregate literals initialize locals in one expression: ``Vec2 { x: 10 }`` for structs (omitted fields are zero) and ``[1, 2]`` for arrays (trailing elements are zero). Literals may nest, may use ``const``/``enum`` values, and are only accepted in a ``let`` initializer.
+- Unknown or duplicate struct fields and array literals longer than ``N`` are compile errors.
 
 Constants and enumerations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -371,8 +373,10 @@ Constants and enumerations
    let name: type = expression;
    let aggregate: StructType;      // zero-filled
    let array: T[N];                // zero-filled
+   let p: Vec2 = Vec2 { x: 10, y: 20 };
+   let nums: u64[4] = [1, 2, 3];   // last element is zero
 
-- The initializer is mandatory for scalar locals. Struct and array locals may omit it and are zero-filled.
+- The initializer is mandatory for scalar locals. Struct and array locals may omit it (zero-filled) or use an aggregate literal.
 - The declared type is recorded and used for endianness, pointer, field, and element behavior; it is not a strict type checker.
 - Re-declaring the same name in an inner scope shadows the outer name.
 - Re-declaring the same name in the same scope is allowed by the parser/analyzer; the later declaration wins for subsequent lookups.
