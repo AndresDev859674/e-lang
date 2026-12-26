@@ -161,7 +161,8 @@ static void ast_free_expr(Expr *expr)
     if (expr->kind == EXPR_IDENT || expr->kind == EXPR_INDEX ||
         expr->kind == EXPR_MOVE || expr->kind == EXPR_BITPACK ||
         expr->kind == EXPR_FIELD || expr->kind == EXPR_BUILTIN ||
-        expr->kind == EXPR_CALL || expr->kind == EXPR_SIZEOF) {
+        expr->kind == EXPR_CALL || expr->kind == EXPR_SIZEOF ||
+        expr->kind == EXPR_STRUCT_LIT) {
         free(expr->name);
     }
 }

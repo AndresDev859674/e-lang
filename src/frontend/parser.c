@@ -28,13 +28,12 @@ typedef struct {
     char error[256];
 
     /* Compile-time constants seen so far. Enum members are stored under
-     * "Enum.Member"; local constants are dropped when the function ends. */
+     * "Enum.Member"; the table lives for the whole compilation unit. */
     struct {
         char *name;
         long long value;
     } consts[512];
     size_t const_count;
-    size_t function_const_base;
 } Parser;
 
 static const Token *peek(const Parser *p)
@@ -80,6 +79,18 @@ static int const_add(Parser *p, const char *name, long long value)
     p->consts[p->const_count].value = value;
     ++p->const_count;
     return 1;
+}
+
+/* Releases the compile-time constant table when the parse finishes. */
+static void const_free_table(Parser *p)
+{
+    size_t i;
+
+    for (i = 0; i < p->const_count; ++i) {
+        free(p->consts[i].name);
+        p->consts[i].name = NULL;
+    }
+    p->const_count = 0;
 }
 
 static int const_eval(Parser *p, const Expr *expr, long long *out)
@@ -2226,6 +2237,7 @@ int parser_parse_file(const Token *tokens, size_t count,
         free(includes.done[i]);
     }
     free(root_norm);
+    const_free_table(&parser);
     *out_program = parser.program;
     return 1;
 
@@ -2237,6 +2249,7 @@ error:
         free(includes.done[i]);
     }
     free(root_norm);
+    const_free_table(&parser);
     ast_free_program(parser.program);
     return 0;
 }

@@ -47,9 +47,10 @@ area, and follow its verification checklist.
 ```console
 make clean && make            # build ./essc and ./essvm
 ./essc examples/hello.ess -o build/hello && ./build/hello
-make test                     # core suite: language, apps, VM, bootstrap, -nn, PE shapes
+make test                     # core suite: language, apps, VM, bootstrap, -nn, direct-run, PE shapes
 make test-cross               # all 12 targets / cross-toolchain checks (optional deps)
 make test-no-nasm             # only the in-process x86-64/PE writer (-nn)
+make test-direct-run          # direct-run (memfd/temp exe, argv forwarding, fallback, shebang)
 make test-advanced            # endianness, ELF reader, benchmark, TCP echo
 make bootstrap                # stage1 -> stage2 -> examples/hello.ess
 ```
@@ -149,6 +150,7 @@ Hard constraints for every change:
 │   │   ├── platform_ppc.c    # PPC32/64 Linux syscalls (r0 number, r3-r8 args)
 │   │   ├── platform_win32.c  # PE32 kernel32 stdcall wrappers, entry _main
 │   │   ├── platform_win64.c  # PE32+ kernel32 MS x64 wrappers, entry _start
+│   │   ├── direct_run.c / .h # -dr: in-memory image + execution, temp fallback
 │   │   ├── pe_linker.c / .h  # built-in COFF reader + PE32/PE32+ writer
 │   │   └── toolchain.c / .h  # shell quoting, tool discovery, linker invocation/dispatch
 │   └── vm/
@@ -171,9 +173,12 @@ Key data flow: `main.c` reads the source (expanding `use` paths), runs
 hybrid-mode checks), then selects a code generator from `target.c`. Native
 backends emit target assembly plus platform runtime helpers; `platform_*` and
 `toolchain.c` assemble/link (NASM+GNU ld, GNU as+ld, or builtin PE linker), or
-`-nn` routes x86-64 assembly to `emit_x86_64_bin.c`. Bytecode mode uses
-`codegen_bytecode.c` and `vm/`. `essc build` interprets `build.ess` via
-`build.c`.
+`-nn` routes x86-64 assembly to `emit_x86_64_bin.c`. Direct-run (`-dr`) captures
+assembly in memory, asks `emit_x86_64_bin.c` for an ELF64/PE32+ buffer, and runs it
+via `direct_run.c` (Linux memfd; Windows self-deleting temp executable), falling
+back to a self-deleting assembler/linker temp build for unsupported constructs.
+Bytecode mode uses `codegen_bytecode.c` and `vm/`. `essc build` interprets
+`build.ess` via `build.c`.
 
 Target quick reference (authoritative table in `src/target.c`):
 
@@ -195,8 +200,11 @@ Target quick reference (authoritative table in `src/target.c`):
 
 CLI surface (see `src/main.c`): `essc <input.ess> [-o output] [--target=...]
 [--endian=little|big] [--emit-asm] [--emit-bytecode] [--vm] [-nn|--no-nasm]
-[--linker=builtin|zig|ld] [-l<lib>] [-L<path>] [--org=<addr>] [--boot]` and the
-`essc build [-f build.ess]` subcommand.
+[-dr|--direct-run [-- args...]] [--linker=builtin|zig|ld] [-l<lib>] [-L<path>]
+[--org=<addr>] [--boot]` and the `essc build [-f build.ess]` subcommand.
+`-dr`/`--direct-run` compiles and executes without leaving output files on disk;
+arguments after the `.ess` input or after `--` become program `argv(1)...`, and a
+first-line `#!...` shebang is skipped by the lexer.
 
 ---
 
@@ -209,7 +217,8 @@ make clean && make && make test
 ```
 
 `make test` builds `essc` and `essvm` and runs bootstrap, apps, comments, `use`,
-build system, tools, extern, SDL (skips if SDL2 is absent), and `-nn` checks.
+build system, tools, extern, SDL (skips if SDL2 is absent), `-nn`, and direct-run
+checks.
 If your change touches any backend, platform layer, calling convention,
 syscall helper, linker, or endianness handling, also run:
 
@@ -223,8 +232,9 @@ Useful focused targets while developing: `make test-apps`, `make test-tools`,
 `make test-targets`, `make test-x86-16`, `make test-arm32`,
 `make test-riscv64`, `make test-mips-ppc-asm`, `make test-win32`,
 `make test-win64`, `make test-structs-cross`, `make test-switch-cross`,
-`make bootstrap`. Cross targets print skip messages when optional toolchains or
-QEMU/Wine are missing; do not make them hard-fail on absent optional tools.
+`make test-direct-run`, `make bootstrap`. Cross targets print skip messages when
+optional toolchains or QEMU/Wine are missing; do not make them hard-fail on absent
+optional tools.
 
 Manual smoke for generated code:
 
@@ -232,6 +242,7 @@ Manual smoke for generated code:
 ./essc examples/hello.ess --emit-asm -o build/hello && ./build/hello
 ./essc --emit-bytecode -o build/vm_test.essb examples/vm_test.ess && ./essvm build/vm_test.essb
 ./essc -nn examples/hello.ess -o build/hello_nn && ./build/hello_nn
+./essc -dr examples/hello.ess && ./essc -dr examples/cli_wordcount.ess 'the quick brown fox'
 ./essc --target=win64 --emit-asm examples/hello.ess -o build/hello_win64
 ./essc --target=win32 examples/arena_test.ess -o build/arena_win32
 ```

@@ -47,6 +47,12 @@ int lexer_tokenize(const char *source, TokenList *out, char *err, size_t err_siz
     int line = 1;
 
     memset(out, 0, sizeof(*out));
+    if (length >= 2 && source[0] == '#' && source[1] == '!') {
+        i = 2;
+        while (i < length && source[i] != '\n') {
+            ++i;
+        }
+    }
 
     while (i < length) {
         unsigned char c = (unsigned char)source[i];

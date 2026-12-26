@@ -146,7 +146,7 @@ Without flakes, `nix-build default.nix` builds the same package. The installed `
 ### CLI
 
 ```text
-usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--org=addr] [--boot] [--linker=builtin|zig|ld] [-l<lib>] [-L<path>] [--emit-asm | --emit-bytecode | --vm] [-nn | --no-nasm]
+usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--org=addr] [--boot] [--linker=builtin|zig|ld] [-l<lib>] [-L<path>] [--emit-asm | --emit-bytecode | --vm] [-nn | --no-nasm] [-dr | --direct-run [-- args...]]
        essc build [-f build.ess]
 ```
 
@@ -162,6 +162,7 @@ usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--o
 | `-l<lib>` | Links a shared/import library. On ELF targets this adds the dynamic loader and `-l<lib>` for `ld`. |
 | `-L<path>` | Adds a library search directory for the link step. |
 | `-nn`, `--no-nasm` | **[experimental]** Emits x86-64 machine code directly and writes the executable itself: ELF64 on `x86_64-linux`, PE32+ on `win64`. No `nasm` or `ld` is invoked. |
+| `-dr`, `--direct-run` | **[experimental]** Compiles and runs the program without leaving compiled files on disk. Linux `x86_64-linux` executes from an anonymous `memfd`; Windows hosts run a self-deleting temporary executable (`win64` uses the in-process PE32+ emitter, `win32` uses the assembler/linker fallback). Everything after the `.ess` input — including flags such as `--help` or `-o` — is forwarded to the program, and a `--` directly after the input is dropped as a separator; `essc` exits with the program's status. Mutually exclusive with `-o`, `--emit-asm`, `--emit-bytecode`, and `--vm` when those come before the input. |
 | `--emit-asm` | Keep the generated `<output>.asm` next to the executable. |
 | `--emit-bytecode` | Write an `.essb` bytecode file instead of a native binary. |
 | `--vm` | Compile to bytecode and execute it immediately. |
@@ -174,11 +175,45 @@ $ ./essc --target=arm32 examples/bare_arm32.ess -o build/bare_arm32
 $ ./essc --target=riscv64 examples/bare_riscv64.ess -o build/bare_riscv64
 $ ./essc examples/vm_test.ess --emit-bytecode -o build/vm_test.essb
 $ ./essvm build/vm_test.essb
+$ ./essc -dr examples/hello.ess                             # compile + run in RAM
+$ ./essc -dr examples/cli_wordcount.ess 'the quick brown fox'
 ```
 
 ### Experimental zero-toolchain mode (`-nn`)
 
 ``essc -nn program.ess -o program`` skips ``nasm`` and ``ld``: the compiler encodes x86-64 machine code in-process and writes the executable itself, as ELF64 on ``x86_64-linux`` or PE32+ on ``win64`` (including the kernel32 import table). It is experimental and limited to those two targets; other targets are rejected with a one-line error.
+
+### Direct-run mode (`-dr` / `--direct-run`)
+
+``essc -dr program.ess [args...]`` compiles a program and executes it without writing
+compiled files to disk. On Linux ``x86_64-linux`` the compiler builds the ELF64 image
+in memory and executes it from an anonymous ``memfd_create`` descriptor through
+``/proc/self/fd``. On Windows hosts ``win64`` builds PE32+ in memory and runs it from
+a temporary executable that is deleted immediately afterwards; ``win32`` uses the
+normal assembler/linker path with self-deleting temporary files. If the in-process
+x86-64 encoder cannot handle a construct, direct-run falls back to a self-deleting
+assembler/linker temp build instead of failing.
+
+Arguments after the input ``.ess`` file are forwarded to the program: ``argv(0)`` is
+the input ``.ess`` path and the forwarded arguments start at ``argv(1)``. That
+includes flags, so ``essc -dr prog.ess --help`` passes ``--help`` to the program
+instead of printing ``essc``'s own help; a ``--`` directly after the input is
+dropped as a separator (``essc -dr prog.ess -- --flag`` passes only ``--flag``).
+``essc`` then exits with the program's exact status — including ``128 + signal``
+when the program is killed. ``-dr`` cannot be combined with ``-o``, ``--emit-asm``,
+``--emit-bytecode``, or ``--vm``, and targets other than the host executable format
+(``x86_64-linux`` on Linux, ``win64``/``win32`` on Windows) are rejected with a
+one-line error. A shebang line (``#!...``) at the very start of line 1 is ignored, so
+scripts can start with ``#!/usr/bin/env -S essc -dr``.
+
+The Linux ``memfd`` path needs no temporary directory at all: the assembly is
+buffered in memory and the image is executed straight from the descriptor, so
+``TMPDIR`` may even be missing. Artifacts that do need the disk — the
+assembler/linker fallback build — live in ``$TMPDIR`` and are removed on normal
+completion and from a ``SIGINT``/``SIGTERM``/``SIGHUP``/``SIGQUIT`` handler, so an
+interrupted run does not leave directories behind. If the kernel refuses to execute
+the in-memory image, direct-run falls back to that on-disk build rather than
+reporting a bare exit status of 127.
 
 ### `essc build` and `build.ess`
 
@@ -354,6 +389,7 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | **Functions** | `fn name(a: u64, b: u64) -> u64 { ... }` declarations, typed parameters, nested calls, recursion, and `-`/`!`/`~` unary operators. |
 | **Extern C ABI** | `extern fn SDL_Init(flags: u32) -> u32;` bodyless declarations, `extern` assembly symbols, and `-l<lib>`/`-L<path>` dynamic linking against native shared libraries. |
 | **Direct emitter** | `-nn` / `--no-nasm` encodes x86-64 machine code in-process and writes ELF64 or PE32+ directly, with no external assembler or linker. |
+| **Direct-run** | `-dr` / `--direct-run` compiles and executes without leaving files on disk (Linux memfd, Windows self-deleting temp executable), forwards `argv(1)...`, skips a first-line shebang, and falls back to a self-deleting assembler/linker build when needed. |
 | **Constants & enums** | `const MAX: u64 = 64;` at top level or locally, `enum State { IDLE = 0, RUNNING, ERROR }`, and qualified access such as `State.RUNNING`. |
 | **Switch** | `switch (v) { case State.IDLE => { ... } case 1 => { ... } default => { ... } }`, with duplicate case labels rejected. |
 | **Control flow** | `if`/`else`, `while`, comparisons, arithmetic (`+ - * / %`), shifts and bitwise operators (`<< >> & | ^`). |
