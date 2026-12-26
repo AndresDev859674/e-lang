@@ -813,12 +813,14 @@ static void asm_imul(Asm *a, const Operand *dst, const Operand *src)
     }
     if (src->kind == OP_IMM) {
         if (src->imm >= -128 && src->imm <= 127) {
-            emit_rex(b, dst->reg_size == 64, (dst->reg >> 3) & 1, 0, 0, 0);
+            emit_rex(b, dst->reg_size == 64, (dst->reg >> 3) & 1, 0,
+                     (dst->reg >> 3) & 1, 0);
             buf_u8(b, 0x6B);
             emit_modrm_reg(b, dst->reg, dst->reg);
             buf_u8(b, (unsigned)src->imm);
         } else {
-            emit_rex(b, dst->reg_size == 64, (dst->reg >> 3) & 1, 0, 0, 0);
+            emit_rex(b, dst->reg_size == 64, (dst->reg >> 3) & 1, 0,
+                     (dst->reg >> 3) & 1, 0);
             buf_u8(b, 0x69);
             emit_modrm_reg(b, dst->reg, dst->reg);
             buf_u32(b, (uint32_t)src->imm);
@@ -839,9 +841,8 @@ static void asm_group3(Asm *a, const Operand *operand, unsigned ext,
         return;
     }
     if (operand->kind == OP_MEM) {
-        buf_u8(b, 0xF7);
-        emit_mem_operand(a, b, operand, (int)ext, 32, w,
-                         (const unsigned char *)"", 0);
+        static const unsigned char op[] = { 0xF7 };
+        emit_mem_operand(a, b, operand, (int)ext, 32, w, op, 1);
         return;
     }
     asm_error(a, "unsupported operand for unary group");
@@ -857,25 +858,25 @@ static void asm_shift(Asm *a, const char *name, const Operand *dst,
     int reg = dst->kind == OP_REG ? dst->reg : 0;
 
     if (src->kind == OP_REG && src->reg == 1 && src->reg_size == 8) {
-        emit_rex(b, w, 0, 0, (reg >> 3) & 1, 0);
-        buf_u8(b, 0xD3);
         if (dst->kind == OP_REG) {
+            emit_rex(b, w, 0, 0, (reg >> 3) & 1, 0);
+            buf_u8(b, 0xD3);
             emit_modrm_reg(b, (int)ext, reg);
         } else {
-            emit_mem_operand(a, b, dst, (int)ext, 32, w,
-                             (const unsigned char *)"", 0);
+            static const unsigned char op[] = { 0xD3 };
+            emit_mem_operand(a, b, dst, (int)ext, 32, w, op, 1);
         }
         return;
     }
     if (src->kind == OP_IMM || src->kind == OP_NONE) {
         int imm = src->kind == OP_IMM ? (int)src->imm : 1;
-        emit_rex(b, w, 0, 0, (reg >> 3) & 1, 0);
-        buf_u8(b, 0xC1);
         if (dst->kind == OP_REG) {
+            emit_rex(b, w, 0, 0, (reg >> 3) & 1, 0);
+            buf_u8(b, 0xC1);
             emit_modrm_reg(b, (int)ext, reg);
         } else {
-            emit_mem_operand(a, b, dst, (int)ext, 32, w,
-                             (const unsigned char *)"", 0);
+            static const unsigned char op[] = { 0xC1 };
+            emit_mem_operand(a, b, dst, (int)ext, 32, w, op, 1);
         }
         buf_u8(b, (unsigned)imm);
         return;
@@ -926,9 +927,8 @@ static void asm_inc(Asm *a, const Operand *operand)
         return;
     }
     if (operand->kind == OP_MEM) {
-        buf_u8(b, 0xFF);
-        emit_mem_operand(a, b, operand, 0, 32, w,
-                         (const unsigned char *)"", 0);
+        static const unsigned char op[] = { 0xFF };
+        emit_mem_operand(a, b, operand, 0, 32, w, op, 1);
         return;
     }
     asm_error(a, "unsupported inc operand");
@@ -988,7 +988,9 @@ static void asm_setcc(Asm *a, const char *name, const Operand *operand)
         asm_error(a, "setcc needs an 8-bit register");
         return;
     }
-    if (operand->reg >= 4) {
+    if (operand->reg >= 8) {
+        buf_u8(b, 0x41);
+    } else if (operand->reg >= 4) {
         buf_u8(b, 0x40);
     }
     buf_u8(b, 0x0F);
@@ -1384,7 +1386,8 @@ static void elf_phdr(unsigned char *p, uint32_t type, uint32_t flags,
     raw_u64(p + 48, 0x1000);
 }
 
-static int write_elf(Asm *a, const char *path, char *err, size_t err_size)
+static int build_elf_image(Asm *a, unsigned char **out_data, size_t *out_len,
+                           char *err, size_t err_size)
 {
     uint32_t va[SEC_COUNT];
     uint32_t text_off = 0x1000;
@@ -1396,8 +1399,13 @@ static int write_elf(Asm *a, const char *path, char *err, size_t err_size)
     uint16_t phnum;
     unsigned char *image;
     unsigned char ehdr[64];
-    FILE *file;
 
+    if (a->import_count > 0) {
+        snprintf(err, err_size,
+                 "external symbol '%s' requires the linker on ELF",
+                 a->imports[0].name);
+        return 0;
+    }
     rodata_off = (uint32_t)((text_off + a->sec[SEC_TEXT].len + 15) & ~15u);
     data_off = (uint32_t)((rodata_off + a->sec[SEC_RODATA].len + 0xFFFu) & ~0xFFFu);
     va[SEC_TEXT] = 0x400000u + text_off;
@@ -1436,28 +1444,8 @@ static int write_elf(Asm *a, const char *path, char *err, size_t err_size)
         memcpy(image + data_off, a->sec[SEC_DATA].data, a->sec[SEC_DATA].len);
     }
 
-    file = fopen(path, "wb");
-    if (file == NULL) {
-        free(image);
-        snprintf(err, err_size, "cannot create '%s'", path);
-        return 0;
-    }
-    if (fwrite(image, 1, file_size, file) != file_size) {
-        fclose(file);
-        free(image);
-        snprintf(err, err_size, "cannot write '%s'", path);
-        return 0;
-    }
-#ifndef _WIN32
-    if (fchmod(fileno(file), 0755) != 0) {
-        fclose(file);
-        free(image);
-        snprintf(err, err_size, "cannot make '%s' executable", path);
-        return 0;
-    }
-#endif
-    fclose(file);
-    free(image);
+    *out_data = image;
+    *out_len = file_size;
     return 1;
 }
 
@@ -1481,7 +1469,8 @@ static void pe_section_header(unsigned char *p, const char *name,
     raw_u32(p + 36, characteristics);
 }
 
-static int write_pe64(Asm *a, const char *path, char *err, size_t err_size)
+static int build_pe64_image(Asm *a, unsigned char **out_data,
+                            size_t *out_len, char *err, size_t err_size)
 {
     uint32_t va[SEC_COUNT];
     uint32_t text_rva = 0x1000;
@@ -1517,7 +1506,8 @@ static int write_pe64(Asm *a, const char *path, char *err, size_t err_size)
     unsigned char *opt;
     unsigned char *coff;
     unsigned char *dirs;
-    FILE *file;
+    unsigned char *image;
+    uint32_t file_size;
 
     memset(&rdata, 0, sizeof(rdata));
     buf_bytes(&rdata, a->sec[SEC_RODATA].data, a->sec[SEC_RODATA].len);
@@ -1667,71 +1657,79 @@ static int write_pe64(Asm *a, const char *path, char *err, size_t err_size)
         }
     }
 
-    file = fopen(path, "wb");
-    if (file == NULL) {
-        free(headers);
-        free(rdata.data);
-        snprintf(err, err_size, "cannot create '%s'", path);
-        return 0;
+    file_size = data_off + data_raw;
+    image = (unsigned char *)ess_malloc(file_size);
+    memset(image, 0, file_size);
+    memcpy(image, headers, headers_size);
+    if (text_size > 0) {
+        memcpy(image + text_off, a->sec[SEC_TEXT].data, text_size);
     }
-    if (fwrite(headers, 1, headers_size, file) != headers_size) {
-        fclose(file);
-        free(headers);
-        free(rdata.data);
-        snprintf(err, err_size, "cannot write '%s'", path);
-        return 0;
+    if (rdata_size > 0) {
+        memcpy(image + rdata_off, rdata.data, rdata_size);
+    }
+    if (data_size > 0) {
+        memcpy(image + data_off, a->sec[SEC_DATA].data, data_size);
     }
     free(headers);
-    {
-        int ok = 1;
-        if (text_size > 0 &&
-            fwrite(a->sec[SEC_TEXT].data, 1, text_size, file) != text_size) ok = 0;
-        if (ok) {
-            uint32_t pad;
-            for (pad = text_size; pad < text_raw; ++pad) fputc(0, file);
-        }
-        if (ok && rdata_size > 0 &&
-            fwrite(rdata.data, 1, rdata_size, file) != rdata_size) ok = 0;
-        if (ok) {
-            uint32_t pad;
-            for (pad = rdata_size; pad < rdata_raw; ++pad) fputc(0, file);
-        }
-        if (ok && data_size > 0 &&
-            fwrite(a->sec[SEC_DATA].data, 1, data_size, file) != data_size) ok = 0;
-        if (ok) {
-            uint32_t pad;
-            for (pad = data_size; pad < data_raw; ++pad) fputc(0, file);
-        }
-        fclose(file);
-        free(rdata.data);
-        if (!ok) {
-            snprintf(err, err_size, "cannot write '%s'", path);
-            return 0;
-        }
-    }
+    free(rdata.data);
+    *out_data = image;
+    *out_len = file_size;
     return 1;
 }
 
 /* ---------------- entry point ---------------- */
 
-int emit_x86_64_bin(const char *asm_text, const char *output_path,
-                    int is_windows, char *err, size_t err_size)
+static int write_image_file(const char *path, const unsigned char *image,
+                            size_t size, char *err, size_t err_size)
+{
+    FILE *file = fopen(path, "wb");
+
+    if (file == NULL) {
+        snprintf(err, err_size, "cannot create '%s'", path);
+        return 0;
+    }
+    if (fwrite(image, 1, size, file) != size) {
+        fclose(file);
+        snprintf(err, err_size, "cannot write '%s'", path);
+        return 0;
+    }
+#ifndef _WIN32
+    if (fchmod(fileno(file), 0755) != 0) {
+        fclose(file);
+        snprintf(err, err_size, "cannot make '%s' executable", path);
+        return 0;
+    }
+#endif
+    fclose(file);
+    return 1;
+}
+
+int emit_x86_64_bin_buffer(const char *asm_text, int is_windows,
+                           uint8_t **out_data, size_t *out_len,
+                           char *err, size_t err_size)
 {
     Asm *a = (Asm *)ess_malloc(sizeof(*a));
-    int ok;
+    unsigned char *image = NULL;
+    size_t size = 0;
+    int ok = 0;
 
+    *out_data = NULL;
+    *out_len = 0;
     memset(a, 0, sizeof(*a));
     a->section = SEC_TEXT;
     assemble(a, asm_text);
     if (a->failed) {
         snprintf(err, err_size, "%s", a->error);
-        ok = 0;
     } else if (is_windows) {
-        ok = write_pe64(a, output_path, err, err_size);
+        ok = build_pe64_image(a, &image, &size, err, err_size);
     } else {
-        ok = write_elf(a, output_path, err, err_size);
+        ok = build_elf_image(a, &image, &size, err, err_size);
     }
 
+    if (ok) {
+        *out_data = (uint8_t *)image;
+        *out_len = size;
+    }
     {
         int s;
         for (s = 0; s < SEC_COUNT; ++s) {
@@ -1741,5 +1739,21 @@ int emit_x86_64_bin(const char *asm_text, const char *output_path,
     free(a->labels);
     free(a->fixups);
     free(a);
+    return ok;
+}
+
+int emit_x86_64_bin(const char *asm_text, const char *output_path,
+                    int is_windows, char *err, size_t err_size)
+{
+    uint8_t *image = NULL;
+    size_t size = 0;
+    int ok;
+
+    if (!emit_x86_64_bin_buffer(asm_text, is_windows, &image, &size,
+                                err, err_size)) {
+        return 0;
+    }
+    ok = write_image_file(output_path, image, size, err, err_size);
+    free(image);
     return ok;
 }

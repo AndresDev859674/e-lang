@@ -7,6 +7,7 @@
 #include "codegen_ppc.h"
 #include "codegen_x86_64.h"
 #include "common.h"
+#include "direct_run.h"
 #include "emit_x86_64_bin.h"
 #include "lexer.h"
 #include "parser.h"
@@ -28,7 +29,8 @@ static void usage(FILE *stream)
             "[--endian=little|big] [--org=addr] [--boot] "
             "[--linker=builtin|zig|ld] [-l<lib>] [-L<path>] "
             "[--emit-asm | --emit-bytecode | --vm] "
-            "[-nn | --no-nasm] [experimental: x86_64-linux, win64]\n"
+            "[-nn | --no-nasm] [-dr | --direct-run [-- args...]] "
+            "[experimental: x86_64-linux, win64, win32]\n"
             "       essc build [-f build.ess]\n");
 }
 
@@ -103,6 +105,40 @@ static char *with_suffix(const char *path, const char *suffix)
     return result;
 }
 
+static char *generate_asm_text(const EssTarget *target, const Program *program,
+                               long *out_length, char *err, size_t err_size)
+{
+    FILE *tmp = tmpfile();
+    char *asm_text = NULL;
+    long asm_len;
+
+    if (tmp == NULL) {
+        snprintf(err, err_size, "cannot create a temporary assembly stream");
+        return NULL;
+    }
+    if (!target->codegen(tmp, program, err, err_size)) {
+        fclose(tmp);
+        return NULL;
+    }
+    if (fflush(tmp) != 0 || fseek(tmp, 0, SEEK_END) != 0 ||
+        (asm_len = ftell(tmp)) < 0 || fseek(tmp, 0, SEEK_SET) != 0) {
+        snprintf(err, err_size, "cannot read the temporary assembly stream");
+        fclose(tmp);
+        return NULL;
+    }
+    asm_text = (char *)ess_malloc((size_t)asm_len + 1);
+    if (fread(asm_text, 1, (size_t)asm_len, tmp) != (size_t)asm_len) {
+        snprintf(err, err_size, "cannot read the temporary assembly stream");
+        free(asm_text);
+        fclose(tmp);
+        return NULL;
+    }
+    asm_text[asm_len] = '\0';
+    fclose(tmp);
+    *out_length = asm_len;
+    return asm_text;
+}
+
 int main(int argc, char **argv)
 {
     const char *input = NULL;
@@ -111,6 +147,8 @@ int main(int argc, char **argv)
     int emit_bytecode = 0;
     int vm_mode = 0;
     int no_nasm = 0;
+    int direct_run = 0;
+    int program_arg_start = argc;
     int endian_explicit = 0;
     int default_endian = ENDIAN_LITTLE;
     const char *target_name = platform_default_target_name();
@@ -134,11 +172,30 @@ int main(int argc, char **argv)
     }
 
     for (i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--") == 0) {
+            if (input == NULL) {
+                if (++i >= argc) {
+                    break;
+                }
+                input = argv[i];
+            }
+            if (direct_run) {
+                program_arg_start = i + 1;
+            } else if (i + 1 < argc) {
+                fprintf(stderr, "essc: too many input files\n");
+                usage(stderr);
+                return 1;
+            }
+            break;
+        }
         if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
             usage(stdout);
             return 0;
         }
-        if (strcmp(argv[i], "--emit-asm") == 0) {
+        if (strcmp(argv[i], "-dr") == 0 ||
+            strcmp(argv[i], "--direct-run") == 0) {
+            direct_run = 1;
+        } else if (strcmp(argv[i], "--emit-asm") == 0) {
             keep_asm = 1;
         } else if (strcmp(argv[i], "-nn") == 0 ||
                    strcmp(argv[i], "--no-nasm") == 0) {
@@ -219,12 +276,19 @@ int main(int argc, char **argv)
                 return 1;
             }
             output_option = argv[i];
-        } else if (argv[i][0] == '-') {
+        } else if (argv[i][0] == '-' && argv[i][1] != '\0') {
+            if (direct_run && input != NULL) {
+                program_arg_start = i;
+                break;
+            }
             fprintf(stderr, "essc: unknown option '%s'\n", argv[i]);
             usage(stderr);
             return 1;
         } else if (input == NULL) {
             input = argv[i];
+        } else if (direct_run) {
+            program_arg_start = i;
+            break;
         } else {
             fprintf(stderr, "essc: too many input files\n");
             usage(stderr);
@@ -232,6 +296,13 @@ int main(int argc, char **argv)
         }
     }
 
+    if (direct_run &&
+        (keep_asm || emit_bytecode || vm_mode || output_option != NULL)) {
+        fprintf(stderr,
+                "essc: -dr/--direct-run cannot be combined with --emit-asm, "
+                "--emit-bytecode, --vm, or -o\n");
+        return 1;
+    }
     if (input == NULL) {
         usage(stderr);
         return 1;
@@ -250,6 +321,12 @@ int main(int argc, char **argv)
         fprintf(stderr, "essc: -nn is only supported for x86_64-linux and win64\n");
         return 1;
     }
+    if (direct_run && !direct_run_target_supported(target)) {
+        fprintf(stderr,
+                "essc: direct-run is not supported for target '%s' on this host\n",
+                target->name);
+        return 1;
+    }
     if (!endian_explicit) {
         default_endian = target->little_endian ? ENDIAN_LITTLE : ENDIAN_BIG;
     }
@@ -264,23 +341,27 @@ int main(int argc, char **argv)
     analyzer_set_target(target->name, target->registers, target->register_count);
     analyzer_set_slot_bytes((size_t)target_slot_bytes(target));
 
-    output = output_option != NULL
-        ? ess_strndup(output_option, strlen(output_option))
-        : default_output(input, emit_bytecode ? ".essb" : "");
-    if (output == NULL) {
-        fprintf(stderr, "essc: cannot derive an output name from '%s'\n", input);
-        return 1;
-    }
-    if (!emit_bytecode && !vm_mode &&
-        (target->id == ESS_TARGET_WIN32 || target->id == ESS_TARGET_WIN64)) {
-        size_t out_len = strlen(output);
-        int has_exe = out_len >= 4 && strcmp(output + out_len - 4, ".exe") == 0;
-        if (!has_exe) {
-            char *with_exe = (char *)ess_malloc(out_len + 5);
-            memcpy(with_exe, output, out_len);
-            memcpy(with_exe + out_len, ".exe", 5);
-            free(output);
-            output = with_exe;
+    if (direct_run) {
+        output = NULL;
+    } else {
+        output = output_option != NULL
+            ? ess_strndup(output_option, strlen(output_option))
+            : default_output(input, emit_bytecode ? ".essb" : "");
+        if (output == NULL) {
+            fprintf(stderr, "essc: cannot derive an output name from '%s'\n", input);
+            return 1;
+        }
+        if (!emit_bytecode && !vm_mode &&
+            (target->id == ESS_TARGET_WIN32 || target->id == ESS_TARGET_WIN64)) {
+            size_t out_len = strlen(output);
+            int has_exe = out_len >= 4 && strcmp(output + out_len - 4, ".exe") == 0;
+            if (!has_exe) {
+                char *with_exe = (char *)ess_malloc(out_len + 5);
+                memcpy(with_exe, output, out_len);
+                memcpy(with_exe + out_len, ".exe", 5);
+                free(output);
+                output = with_exe;
+            }
         }
     }
 
@@ -304,6 +385,35 @@ int main(int argc, char **argv)
     if (!analyzer_analyze(program, err, sizeof(err))) {
         fprintf(stderr, "essc: %s: %s\n", input, err);
         goto fail;
+    }
+
+    if (direct_run) {
+        long asm_len = 0;
+        char *asm_text = generate_asm_text(target, program, &asm_len,
+                                           err, sizeof(err));
+        int child_status = 0;
+        int ok = 0;
+
+        if (asm_text == NULL) {
+            fprintf(stderr, "essc: %s\n", err);
+        } else {
+            ok = direct_run_execute(target, asm_text, (size_t)asm_len, input,
+                                    argc - program_arg_start,
+                                    argv + program_arg_start,
+                                    &child_status, err, sizeof(err));
+            if (!ok) {
+                fprintf(stderr, "essc: %s\n", err);
+            }
+            free(asm_text);
+        }
+        if (!ok) {
+            goto fail;
+        }
+        ast_free_program(program);
+        lexer_free(&tokens);
+        free(source);
+        free(output);
+        return child_status;
     }
 
     if (vm_mode || emit_bytecode) {
@@ -337,43 +447,29 @@ int main(int argc, char **argv)
     asm_path = with_suffix(output, ".asm");
     obj_path = with_suffix(output, ".o");
     if (no_nasm) {
-        FILE *tmp = tmpfile();
-        char *asm_text = NULL;
-        long asm_len;
+        long asm_len = 0;
+        char *asm_text = generate_asm_text(target, program, &asm_len,
+                                           err, sizeof(err));
         int ok = 0;
 
-        if (tmp == NULL) {
-            fprintf(stderr, "essc: cannot create a temporary assembly stream\n");
+        if (asm_text == NULL) {
+            fprintf(stderr, "essc: %s\n", err);
         } else {
-            if (!target->codegen(tmp, program, err, sizeof(err))) {
-                fprintf(stderr, "essc: %s\n", err);
-            } else if (fflush(tmp) != 0 || fseek(tmp, 0, SEEK_END) != 0 ||
-                       (asm_len = ftell(tmp)) < 0 || fseek(tmp, 0, SEEK_SET) != 0) {
-                fprintf(stderr, "essc: cannot read the temporary assembly stream\n");
-            } else {
-                asm_text = (char *)ess_malloc((size_t)asm_len + 1);
-                if (fread(asm_text, 1, (size_t)asm_len, tmp) != (size_t)asm_len) {
-                    fprintf(stderr, "essc: cannot read the temporary assembly stream\n");
-                } else {
-                    asm_text[asm_len] = '\0';
-                    if (keep_asm) {
-                        FILE *asm_out = fopen(asm_path, "w");
-                        if (asm_out != NULL) {
-                            fwrite(asm_text, 1, (size_t)asm_len, asm_out);
-                            fclose(asm_out);
-                        }
-                    }
-                    if (!emit_x86_64_bin(asm_text, output,
-                                         target->id == ESS_TARGET_WIN64,
-                                         err, sizeof(err))) {
-                        fprintf(stderr, "essc: %s\n", err);
-                    } else {
-                        ok = 1;
-                    }
+            if (keep_asm) {
+                FILE *asm_out = fopen(asm_path, "w");
+                if (asm_out != NULL) {
+                    fwrite(asm_text, 1, (size_t)asm_len, asm_out);
+                    fclose(asm_out);
                 }
-                free(asm_text);
             }
-            fclose(tmp);
+            if (!emit_x86_64_bin(asm_text, output,
+                                 target->id == ESS_TARGET_WIN64,
+                                 err, sizeof(err))) {
+                fprintf(stderr, "essc: %s\n", err);
+            } else {
+                ok = 1;
+            }
+            free(asm_text);
         }
         free(obj_path);
         free(asm_path);

@@ -134,7 +134,7 @@ The extra NUL is deliberate: builtins such as ``sys_open`` and ``sys_run`` expec
 
 .. code-block:: text
 
-   usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--org=addr] [--boot] [--linker=builtin|zig|ld] [-l<lib>] [-L<path>] [--emit-asm | --emit-bytecode | --vm] [-nn | --no-nasm]
+   usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--org=addr] [--boot] [--linker=builtin|zig|ld] [-l<lib>] [-L<path>] [--emit-asm | --emit-bytecode | --vm] [-nn | --no-nasm] [-dr | --direct-run [-- args...]]
           essc build [-f build.ess]
 
 Examples:
@@ -156,6 +156,9 @@ Examples:
    $ ./essc examples/hello.ess -Lbuild -lhelper -o build/app
    $ ./essc -nn examples/hello.ess -o build/hello_nn   # no nasm, no ld
    $ ./essc -nn --target=win64 examples/hello.ess -o build/hello_nn.exe
+   $ ./essc -dr examples/hello.ess                      # compile + run in RAM, no output file
+   $ ./essc -dr examples/cli_wordcount.ess 'the quick brown fox'
+   $ ./essc -dr -- examples/cli_wordcount.ess 'the quick brown fox'
    $ ./essc build -f demos/project_demo/build.ess
 
 Rules:
@@ -170,6 +173,18 @@ Rules:
 - ``--endian`` affects unannotated multi-byte types. Explicit ``be_*``/``le_*`` types and ``@endian`` bitstructs keep their declared order. See `07-ENDIANNESS.md <07-ENDIANNESS.rst>`_.
 - ``-l<lib>`` and ``-L<path>`` add libraries and search directories to the native link step. ELF targets also get the platform dynamic loader.
 - ``-nn`` / ``--no-nasm`` is **experimental**: it encodes x86-64 machine code in-process and writes the executable directly (ELF64 for ``x86_64-linux``, PE32+ with a kernel32 import table for ``win64``), invoking neither ``nasm`` nor ``ld``. Other targets are rejected with a one-line error.
+- ``-dr`` / ``--direct-run`` compiles and executes a program without leaving
+  compiled files on disk. On Linux ``x86_64-linux`` it builds the ELF64 image in
+  memory and executes it from an anonymous ``memfd`` (via ``/proc/self/fd``); on
+  Windows hosts ``win64`` builds PE32+ in memory and runs a self-deleting
+  temporary executable, while ``win32`` uses the self-deleting assembler/linker
+  path. If the in-process encoder cannot cover a construct, direct-run falls back
+  to a self-deleting assembler/linker temporary build. Arguments after the input
+  ``.ess`` file (or after ``--``) are forwarded to the program starting at
+  ``argv(1)``; ``argv(0)`` is the input path. ``-dr`` cannot be combined with
+  ``-o``, ``--emit-asm``, ``--emit-bytecode``, or ``--vm``, and non-host targets
+  are rejected with a one-line error. A ``#!...`` shebang on line 1 is skipped,
+  so ``#!/usr/bin/env -S essc -dr`` scripts work.
 
 .. _5-run-the-test-suite:
 
@@ -185,7 +200,8 @@ This target:
 1. builds the compiler and VM,
 2. runs the self-hosting bootstrap,
 3. compiles and runs the core language examples,
-4. checks that negative tests fail with the expected one-line diagnostics.
+4. runs the no-NASM and direct-run checks (memfd/temp execution, argv, shebang, fallback),
+5. checks that negative tests fail with the expected one-line diagnostics.
 
 Expected tail:
 
@@ -201,6 +217,8 @@ Expected tail:
    Ownership example rejected: fail_move.ess (one line)
    Ownership example rejected: fail_scope.ess (one line)
    Hardware test passed: registers, bitstructs, raw opcodes, inline asm, exit 0
+   Direct-run test passed: hello (@low syscalls, no output file)
+   Direct-run test passed: argv forwarding (@high sessions)
    Bytecode test passed: essc --vm ran bytecode, exit 0
    Bytecode test passed: essvm ran saved bytecode, exit 0
 

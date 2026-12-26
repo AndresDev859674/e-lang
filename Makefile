@@ -23,7 +23,7 @@ VM_OBJECTS := $(BUILD_DIR)/vm/essvm.o $(BUILD_DIR)/vm/vm.o \
 
 .PHONY: all clean test bootstrap advanced test-advanced test-endian \
         test-targets test-cross test-x86-16 test-arm32 test-riscv64 \
-        test-apps test-comments test-use test-build-sys test-tools test-extern test-sdl test-no-nasm test-structs-cross test-switch-cross test-mips-ppc test-win32 test-win64 test-mips-ppc-asm
+        test-apps test-comments test-use test-build-sys test-tools test-extern test-sdl test-no-nasm test-direct-run test-structs-cross test-switch-cross test-mips-ppc test-win32 test-win64 test-mips-ppc-asm
 
 all: $(TARGET) $(VM_TARGET)
 
@@ -244,8 +244,61 @@ test-no-nasm: $(TARGET)
 	fi && grep -q "only supported for x86_64-linux and win64" $(BUILD_DIR)/bad_nn.err && \
 	  echo "No-NASM check: unsupported target rejected (one line)"
 
+# Direct-run: compile and execute in memory without writing output files.
+test-direct-run: $(TARGET)
+	@mkdir -p $(BUILD_DIR)
+	@out="$$(./$(TARGET) -dr examples/hello.ess)" && \
+	  test "$$out" = "Hello World!" && \
+	  echo "Direct-run test passed: hello (@low syscalls, no output file)"
+	@out="$$(./$(TARGET) -dr examples/structs_arrays_test.ess)" && \
+	  expected="$$(printf '30 42 49 99 7 16 8 32 173 \nE//')" && \
+	  test "$$out" = "$$expected" && \
+	  echo "Direct-run test passed: structs/arrays"
+	@out="$$(./$(TARGET) -dr examples/enum_const_switch_test.ess)" && \
+	  expected="$$(printf '20 20 90 99 3 1 ')" && \
+	  test "$$out" = "$$expected" && \
+	  echo "Direct-run test passed: const/enum/switch"
+	@out="$$(./$(TARGET) -dr examples/cli_wordcount.ess 'the quick brown fox')" && \
+	  expected="$$(printf 'wordcount v1\nlines=1\nwords=4\nchars=19\nlongest=5')" && \
+	  test "$$out" = "$$expected" && \
+	  echo "Direct-run test passed: argv forwarding (@high sessions)"
+	@out="$$(./$(TARGET) -dr -- examples/cli_wordcount.ess 'the quick brown fox')" && \
+	  expected="$$(printf 'wordcount v1\nlines=1\nwords=4\nchars=19\nlongest=5')" && \
+	  test "$$out" = "$$expected" && \
+	  echo "Direct-run test passed: -- argument separator"
+	@status=0; ./$(TARGET) -dr examples/cli_wordcount.ess >/dev/null 2>&1 || status=$$?; \
+	  test "$$status" -eq 1 && \
+	  echo "Direct-run test passed: child exit status forwarded"
+	@cp examples/hello.ess $(BUILD_DIR)/dr_probe.ess && \
+	  rm -f $(BUILD_DIR)/dr_probe $(BUILD_DIR)/dr_probe.asm $(BUILD_DIR)/dr_probe.o && \
+	  out="$$(./$(TARGET) -dr $(BUILD_DIR)/dr_probe.ess)" && \
+	  test "$$out" = "Hello World!" && \
+	  test ! -e $(BUILD_DIR)/dr_probe && \
+	  test ! -e $(BUILD_DIR)/dr_probe.asm && \
+	  test ! -e $(BUILD_DIR)/dr_probe.o && \
+	  rm -f $(BUILD_DIR)/dr_probe.ess && \
+	  echo "Direct-run test passed: no compiled files left on disk"
+	@{ printf '#!/usr/bin/env -S essc -dr\n'; cat examples/hello.ess; } > $(BUILD_DIR)/dr_shebang.ess && \
+	  out="$$(./$(TARGET) -dr $(BUILD_DIR)/dr_shebang.ess)" && \
+	  test "$$out" = "Hello World!" && \
+	  rm -f $(BUILD_DIR)/dr_shebang.ess && \
+	  echo "Direct-run test passed: shebang line skipped"
+	@out="$$(./$(TARGET) -dr examples/endian_test.ess)" && \
+	  echo "$$out" | grep -q "endian test passed" && \
+	  echo "Direct-run test passed: assembler/linker fallback"
+	@if ./$(TARGET) -dr --emit-asm examples/hello.ess > $(BUILD_DIR)/dr_bad.err 2>&1; then \
+	  echo "direct-run accepted --emit-asm"; exit 1; \
+	fi && test "$$(wc -l < $(BUILD_DIR)/dr_bad.err)" -eq 1 && \
+	  grep -q "cannot be combined" $(BUILD_DIR)/dr_bad.err && \
+	  echo "Direct-run check: incompatible flags rejected (one line)"
+	@if ./$(TARGET) -dr --target=arm32 examples/hello.ess > $(BUILD_DIR)/dr_target.err 2>&1; then \
+	  echo "direct-run accepted arm32"; exit 1; \
+	fi && test "$$(wc -l < $(BUILD_DIR)/dr_target.err)" -eq 1 && \
+	  grep -q "direct-run is not supported for target 'arm32'" $(BUILD_DIR)/dr_target.err && \
+	  echo "Direct-run check: non-host target rejected (one line)"
+
 # Core language + bootstrap checks.
-test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments test-use test-build-sys test-tools test-extern test-sdl test-no-nasm
+test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments test-use test-build-sys test-tools test-extern test-sdl test-no-nasm test-direct-run
 	@mkdir -p $(BUILD_DIR)
 	@./$(TARGET) examples/hello.ess -o $(BUILD_DIR)/hello && \
 	  output="$$($(BUILD_DIR)/hello)" && \
