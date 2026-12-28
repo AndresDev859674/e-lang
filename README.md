@@ -657,13 +657,18 @@ These limits are documented with workarounds in the relevant chapters. They are 
 
 E// compiles and runs native code and is not a sandbox. See [`SECURITY.md`](SECURITY.md) for the memory-safety model, threat models for untrusted `.ess`/`.essb` input, and private vulnerability reporting.
 
-## Status
+---
+
+<details>
+<summary><strong>Status</strong></summary>
 
 - **CI Pipeline:** (Github) <a href="https://github.com/AndresDev859674/e-lang/actions/workflows/main.yml"><img alt="Build Status" src="https://shields.io/github/actions/workflow/status/AndresDev859674/e-lang/main.yml?branch=master&style=flat&labelColor=111111&logo=github&logoColor=grey"></a>
 - **Static Security Analysis:** (Github:CodeQL) <a href="https://github.com/AndresDev859674/e-lang/actions/workflows/github-code-scanning/codeql"><img alt="Build Status" src="https://shields.io/github/actions/workflow/status/AndresDev859674/e-lang/github-code-scanning/codeql?branch=master&label=CodeQL&style=flat&labelColor=111111&logo=github&logoColor=grey"></a>
 - **Arch Linux Package:** <a href="https://aur.archlinux.org/packages/essc-git"><img alt="Build Status" src="https://shields.io/aur/version/essc-git?style=flat&labelColor=111111&color=grey&logo=archlinux&logoColor=1793D1"></a>
 - **Releases & Nightly Builds:** (Github) <a href="https://github.com/AndresDev859674/e-lang/releases"><img alt="Build Status" src="https://shields.io/github/v/release/AndresDev859674/e-lang?include_prereleases&style=flat&label=release&labelColor=111111&color=grey&logo=github&logoColor=grey"></a>
 - **Compiler Architecture:** 12 native targets (`x86_64`, `x86_32`, `x86_16`, `arm32`, `riscv64`, `win32`/`win64`, `mips32`/`64`, `ppc32`/`64`) + portable stack bytecode VM (`essvm`)
+
+</details>
 
 ---
 
