@@ -58,7 +58,8 @@ void platform_win32_emit_program_entry(FILE *out, const char *entry_label)
 void platform_win32_emit_exit_helper(FILE *out)
 {
     fprintf(out, "ess_exit:\n");
-    fprintf(out, "    push eax\n");
+    /* arg1 (the exit code) arrives in ebx, the first i386 argument register. */
+    fprintf(out, "    push ebx\n");
     fprintf(out, "    call _ExitProcess@4\n");
     fprintf(out, ".hang:\n");
     fprintf(out, "    jmp .hang\n");

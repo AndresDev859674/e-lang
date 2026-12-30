@@ -40,7 +40,7 @@ static void usage(FILE *stream)
             "[--target=x86_64-linux|x86_64-freestanding|x86_32|x86_16|arm32|riscv64|win32|win64|mips32|mips64|ppc32|ppc64] "
             "[--endian=little|big] [--org=addr] [--boot] "
             "[--linker=builtin|zig|ld] [-l<lib>] [-L<path>] "
-            "[--emit-asm | --emit-bytecode | --vm] "
+            "[--emit-asm | --emit-bytecode | --vm] [--test] "
             "[-nn | --no-nasm] [-dr | --direct-run [-- args...]] "
             "[experimental: x86_64-linux, win64, win32]\n"
             "       essc build [-f build.ess]\n");
@@ -322,6 +322,7 @@ int main(int argc, char **argv)
     int vm_mode = 0;
     int no_nasm = 0;
     int direct_run = 0;
+    int test_mode = 0;
     int program_arg_start = argc;
     int endian_explicit = 0;
     int default_endian = ENDIAN_LITTLE;
@@ -397,6 +398,8 @@ int main(int argc, char **argv)
             emit_bytecode = 1;
         } else if (strcmp(argv[i], "--vm") == 0) {
             vm_mode = 1;
+        } else if (strcmp(argv[i], "--test") == 0) {
+            test_mode = 1;
         } else if (strcmp(argv[i], "--boot") == 0) {
             boot_sector = 1;
         } else if (strncmp(argv[i], "--linker=", 9) == 0) {
@@ -568,6 +571,25 @@ int main(int argc, char **argv)
         goto fail;
     }
     program->default_endian = default_endian;
+    if (test_mode) {
+        size_t t;
+        size_t test_count = 0;
+
+        for (t = 0; t < program->function_count; ++t) {
+            if (program->functions[t].is_test) {
+                ++test_count;
+            }
+        }
+        if (test_count == 0) {
+            fprintf(stderr, "essc: --test: no test blocks in '%s'\n", input);
+            goto fail;
+        }
+        /* Replace any user main with the runner; test blocks stay. */
+        parser_build_test_runner(program);
+    } else {
+        /* Normal builds never see the test blocks: no analysis, no code. */
+        ast_strip_tests(program);
+    }
     if (!analyzer_analyze(program, err, sizeof(err))) {
         fprintf(stderr, "essc: %s: %s\n", input, err);
         goto fail;

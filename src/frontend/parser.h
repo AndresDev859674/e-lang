@@ -17,6 +17,13 @@ int parser_parse_file(const Token *tokens, size_t count,
                       const char *source_path, Program **out_program,
                       char *err, size_t err_size);
 
+/* Builds the synthetic `main` that runs every `test "..." { ... }` block
+ * for `essc --test`: each block runs in declaration order, prints
+ * "[PASS] <name>", and the runner ends with "<N> passed" and returns 0.
+ * No-op when the program has no test blocks; a user main() is replaced.
+ * Call after parsing and before analysis. */
+void parser_build_test_runner(Program *program);
+
 /* Sets the last-resort search root for `use` paths: a directory under which
  * the bundled modules live (the compiler's own directory for a portable
  * layout, <prefix>/share/e-lang for a prefix install). It lets

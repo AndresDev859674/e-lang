@@ -938,6 +938,7 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
         else if (strcmp(stmt->name, "sys_read") == 0) helper = "ess_sys_read";
         else if (strcmp(stmt->name, "sys_close") == 0) helper = "ess_sys_close";
         else if (strcmp(stmt->name, "sys_run") == 0) helper = "ess_sys_run";
+        else if (strcmp(stmt->name, "sys_exit") == 0) helper = "ess_exit";
         if (ms_abi) {
             Expr *argv[8];
             size_t n = stmt->arg_count;
@@ -955,6 +956,10 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
         }
         break;
     }
+
+    case STMT_ASSERT:
+        /* The analyzer lowers assert into if + sys_write + sys_exit. */
+        break;
 
     case STMT_RET:
         emit_expr(out, &stmt->value, "rax");

@@ -276,6 +276,10 @@ int lexer_tokenize(const char *source, TokenList *out, char *err, size_t err_siz
                 token.kind = TOK_WHILE;
             } else if (strcmp(text, "session") == 0) {
                 token.kind = TOK_SESSION;
+            } else if (strcmp(text, "test") == 0) {
+                token.kind = TOK_TEST;
+            } else if (strcmp(text, "assert") == 0) {
+                token.kind = TOK_ASSERT;
             } else {
                 token.kind = TOK_IDENT;
             }

@@ -405,6 +405,16 @@ static int emit_stmt(Ctx *ctx, const Stmt *stmt, char *err, size_t err_size)
             bytecode_emit(bc, OP_NOP, 0, 0, 0, 0); /* ownership sink */
             return 1;
         }
+        if (strcmp(stmt->name, "sys_exit") == 0) {
+            /* OP_RET always ends the program with the given exit code. */
+            long long code = tmp_alloc(ctx);
+            int ok = emit_expr(ctx, &stmt->args[0], code, err, err_size);
+            if (ok) {
+                bytecode_emit(bc, OP_RET, code, 0, 0, 0);
+            }
+            tmp_free(ctx, code);
+            return ok;
+        }
         if (strcmp(stmt->name, "sys_write") != 0) {
             snprintf(err, err_size, "bytecode: call '%s' not supported", stmt->name);
             return 0;
@@ -424,6 +434,10 @@ static int emit_stmt(Ctx *ctx, const Stmt *stmt, char *err, size_t err_size)
             tmp_free(ctx, fd);
             return ok;
         }
+
+    case STMT_ASSERT:
+        /* The analyzer lowers assert into if + sys_write + sys_exit. */
+        return 1;
 
     case STMT_RET: {
         long long value = tmp_alloc(ctx);

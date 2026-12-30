@@ -762,6 +762,7 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
         else if (strcmp(stmt->name, "sys_read") == 0) helper = "ess_sys_read";
         else if (strcmp(stmt->name, "sys_close") == 0) helper = "ess_sys_close";
         else if (strcmp(stmt->name, "sys_run") == 0) helper = "ess_sys_run";
+        else if (strcmp(stmt->name, "sys_exit") == 0) helper = "ess_exit";
         if (n > 8) n = 8;
         for (a = 0; a < n; ++a) {
             argv[a] = &stmt->args[a];
@@ -769,6 +770,10 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
         emit_call_args(out, argv, stmt->arg_count > 8 ? 8 : stmt->arg_count, helper);
         break;
     }
+
+    case STMT_ASSERT:
+        /* The analyzer lowers assert into if + sys_write + sys_exit. */
+        break;
 
     case STMT_RET:
         emit_expr(out, &stmt->value);

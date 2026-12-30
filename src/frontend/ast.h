@@ -188,7 +188,8 @@ typedef enum {
     STMT_ASM,
     STMT_IF,
     STMT_WHILE,
-    STMT_SWITCH
+    STMT_SWITCH,
+    STMT_ASSERT           /* assert(cond); — lowered to if + fail path */
 } StmtKind;
 
 struct Stmt {
@@ -265,6 +266,8 @@ typedef struct {
     size_t return_array_count;
     int mode;                   /* HybridMode: @low or @high */
     int is_extern;              /* bodyless C-ABI declaration */
+    int is_test;                /* top-level test "..." { ... } block */
+    char *test_name;            /* display name of the test block */
     Param *params;
     size_t param_count;
     Stmt *body;
@@ -306,6 +309,11 @@ typedef struct {
 
 Program *ast_new_program(void);
 void ast_free_program(Program *program);
+void ast_free_function(Function *function);
+
+/* Drops every `test "..." { ... }` block (is_test functions) so normal
+ * builds carry no test code at all. */
+void ast_strip_tests(Program *program);
 
 size_t ast_add_string(Program *program, const unsigned char *bytes, size_t length);
 void ast_add_function(Program *program, Function function);

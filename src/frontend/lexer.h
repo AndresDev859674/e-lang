@@ -20,6 +20,8 @@ typedef enum {
     TOK_ELSE,
     TOK_WHILE,
     TOK_SESSION,
+    TOK_TEST,
+    TOK_ASSERT,
     TOK_ARROW,
     TOK_LBRACE,
     TOK_RBRACE,

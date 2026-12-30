@@ -49,6 +49,8 @@ Supported statements:
 +-----------------------------+----------------------------------------------+
 | ``sys_write(fd, buf, len)`` | ``OP_WRITE``                                 |
 +-----------------------------+----------------------------------------------+
+| ``sys_exit(code)``          | ``OP_RET`` (ends the program)                |
++-----------------------------+----------------------------------------------+
 | ``send_buffer(x)``          | ``OP_NOP`` (ownership marker)                |
 +-----------------------------+----------------------------------------------+
 | ``ret expr``                | ``OP_RET``                                   |
@@ -100,7 +102,7 @@ Rejected with a one-line diagnostic:
    $ ./essc --emit-bytecode -o /tmp/x.essb /tmp/open.ess
    essc: bytecode: builtin 'sys_open' not supported
 
-Statement calls other than ``sys_write`` and ``send_buffer`` are also rejected:
+Statement calls other than ``sys_write``, ``sys_exit``, and ``send_buffer`` are also rejected:
 
 .. code-block:: console
 

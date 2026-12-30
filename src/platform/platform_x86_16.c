@@ -40,6 +40,7 @@ void platform_x86_16_emit_program_entry(FILE *out, const char *entry_label)
     fprintf(out, "    mov ax, cs\n");
     fprintf(out, "    mov ds, ax\n");
     fprintf(out, "    call %s\n", entry_label);
+    fprintf(out, "    mov cx, ax\n");   /* main's return value is the exit code */
     fprintf(out, "    jmp ess_exit\n");
 }
 
@@ -52,7 +53,9 @@ void platform_x86_16_emit_exit_helper(FILE *out)
         fprintf(out, "    hlt\n");
         fprintf(out, "    jmp .hang\n");
     } else {
-        fprintf(out, "    mov ax, 0x4C00\n");
+        /* DOS AH=4C terminate with the exit code in AL; arg1 arrives in CX. */
+        fprintf(out, "    mov al, cl\n");
+        fprintf(out, "    mov ah, 0x4C\n");
         fprintf(out, "    int 0x21\n");
     }
 }
@@ -128,6 +131,7 @@ void platform_x86_16_emit_arena_helpers(FILE *out)
     fprintf(out, "    ret\n\n");
 
     fprintf(out, "ess_arena_overflow:\n");
+    fprintf(out, "    mov cx, 1\n");   /* heap overflow is a hard failure */
     fprintf(out, "    jmp ess_exit\n");
 
     if (boot_sector) {

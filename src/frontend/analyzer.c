@@ -1194,6 +1194,79 @@ static int flatten_array_init(Ctx *ctx, Expr *lit, EssType elem_type,
     return 1;
 }
 
+/* Rewrites an `assert(cond);` statement in place into its failing path:
+ *   if (cond == 0) { sys_write(2, message, len); sys_exit(1); }
+ * so every backend gets a working assert with no codegen support. The
+ * condition expression is moved (not copied) into the guard so teardown
+ * still owns every subexpression exactly once. */
+static void lower_assert(Ctx *ctx, Stmt *stmt)
+{
+    Expr *cond;
+    Stmt *fail;
+    size_t msg_len = strlen(stmt->name);
+    size_t msg_index;
+    size_t a;
+
+    cond = (Expr *)ess_malloc(sizeof(*cond));
+    *cond = stmt->cond; /* transfer ownership */
+    memset(&stmt->cond, 0, sizeof(stmt->cond));
+    stmt->cond.kind = EXPR_BINARY;
+    stmt->cond.line = stmt->line;
+    stmt->cond.arena_id = -1;
+    stmt->cond.op = BINOP_EQ;
+    stmt->cond.sub = cond;
+    stmt->cond.right = (Expr *)ess_malloc(sizeof(*stmt->cond.right));
+    memset(stmt->cond.right, 0, sizeof(*stmt->cond.right));
+    stmt->cond.right->kind = EXPR_INT;
+    stmt->cond.right->line = stmt->line;
+    stmt->cond.right->arena_id = -1;
+    stmt->cond.right->int_value = 0;
+
+    msg_index = ast_add_string(ctx->program, (const unsigned char *)stmt->name,
+                               msg_len);
+
+    fail = (Stmt *)ess_malloc(2 * sizeof(*fail));
+    memset(fail, 0, 2 * sizeof(*fail));
+
+    fail[0].kind = STMT_CALL;
+    fail[0].line = stmt->line;
+    fail[0].name = ess_strndup("sys_write", 9);
+    fail[0].arg_count = 3;
+    fail[0].args = (Expr *)ess_malloc(3 * sizeof(*fail[0].args));
+    memset(fail[0].args, 0, 3 * sizeof(*fail[0].args));
+    fail[0].args[0].kind = EXPR_INT;
+    fail[0].args[0].int_value = 2; /* stderr */
+    fail[0].args[1].kind = EXPR_STRING;
+    fail[0].args[1].string_index = msg_index;
+    fail[0].args[1].string_length = msg_len;
+    fail[0].args[2].kind = EXPR_INT;
+    fail[0].args[2].int_value = (long long)msg_len;
+
+    fail[1].kind = STMT_CALL;
+    fail[1].line = stmt->line;
+    fail[1].name = ess_strndup("sys_exit", 8);
+    fail[1].arg_count = 1;
+    fail[1].args = (Expr *)ess_malloc(sizeof(*fail[1].args));
+    memset(fail[1].args, 0, sizeof(*fail[1].args));
+    fail[1].args[0].kind = EXPR_INT;
+    fail[1].args[0].int_value = 1;
+
+    for (a = 0; a < 3; ++a) {
+        fail[0].args[a].line = stmt->line;
+        fail[0].args[a].arena_id = -1;
+    }
+    fail[1].args[0].line = stmt->line;
+    fail[1].args[0].arena_id = -1;
+
+    stmt->kind = STMT_IF;
+    stmt->body = fail;
+    stmt->body_count = 2;
+    stmt->else_body = NULL;
+    stmt->else_count = 0;
+    stmt->else_stack_bytes = 0;
+    stmt->then_stack_bytes = 0;
+}
+
 static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
                          size_t *out_stack_bytes, int arena_scope,
                          char *err, size_t err_size)
@@ -1450,6 +1523,12 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
                               stmt->line);
                     return 0;
                 }
+            } else if (strcmp(stmt->name, "sys_exit") == 0) {
+                if (stmt->arg_count != 1) {
+                    set_error(err, err_size, "line %d: sys_exit needs 1 argument",
+                              stmt->line);
+                    return 0;
+                }
             } else if (strcmp(stmt->name, "send_buffer") == 0) {
                 if (stmt->arg_count != 1) {
                     set_error(err, err_size, "line %d: send_buffer needs 1 argument",
@@ -1698,6 +1777,13 @@ static int analyze_block(Ctx *ctx, Stmt *body, size_t count,
             free_slot(ctx, stmt->used_slot);
             break;
         }
+
+        case STMT_ASSERT:
+            if (!check_expr(ctx, &stmt->cond, err, err_size)) {
+                return 0;
+            }
+            lower_assert(ctx, stmt);
+            break;
 
         case STMT_IF:
             if (!check_expr(ctx, &stmt->cond, err, err_size) ||

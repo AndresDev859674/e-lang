@@ -712,6 +712,7 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
         else if (strcmp(stmt->name, "sys_read") == 0) helper = "ess_sys_read";
         else if (strcmp(stmt->name, "sys_close") == 0) helper = "ess_sys_close";
         else if (strcmp(stmt->name, "sys_run") == 0) helper = "ess_sys_run";
+        else if (strcmp(stmt->name, "sys_exit") == 0) helper = "ess_exit";
         for (i = 0; i < stmt->arg_count && i < 3; ++i) {
             static const char *const regs[] = { "r0", "r1", "r2" };
             emit_expr(out, &stmt->args[i], regs[i]);
@@ -719,6 +720,10 @@ static void emit_stmt(FILE *out, const Stmt *stmt)
         fprintf(out, "    bl %s\n", helper);
         break;
     }
+
+    case STMT_ASSERT:
+        /* The analyzer lowers assert into if + sys_write + sys_exit. */
+        break;
 
     case STMT_RET:
         emit_expr(out, &stmt->value, "r0");

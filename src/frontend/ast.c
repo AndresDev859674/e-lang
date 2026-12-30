@@ -208,10 +208,11 @@ static void ast_free_stmt(Stmt *stmt)
     free(stmt->inits);
 }
 
-static void ast_free_function(Function *function)
+void ast_free_function(Function *function)
 {
     size_t i;
     free(function->name);
+    free(function->test_name);
     free(function->return_struct_name);
     for (i = 0; i < function->param_count; ++i) {
         free(function->params[i].name);
@@ -222,6 +223,24 @@ static void ast_free_function(Function *function)
         ast_free_stmt(&function->body[i]);
     }
     free(function->body);
+}
+
+void ast_strip_tests(Program *program)
+{
+    size_t i;
+    size_t kept = 0;
+
+    for (i = 0; i < program->function_count; ++i) {
+        if (program->functions[i].is_test) {
+            ast_free_function(&program->functions[i]);
+            continue;
+        }
+        if (kept != i) {
+            program->functions[kept] = program->functions[i];
+        }
+        ++kept;
+    }
+    program->function_count = kept;
 }
 
 void ast_free_program(Program *program)

@@ -15,12 +15,13 @@ A ``.ess`` file is a sequence of function definitions and bitstruct definitions:
 
 .. code-block:: ebnf
 
-   program     = { function | extern_function | bitstruct | struct |
+   program     = { function | extern_function | test_block | bitstruct | struct |
                    const_decl | enum_decl } ;
    function    = "fn" IDENT "(" [ param { "," param } ] ")"
                  [ "->" type ] "{" { statement } "}" ;
    extern_function = "extern" "fn" IDENT "(" [ param { "," param } ] ")"
                  [ "->" type ] ";" ;
+   test_block  = "test" STRING "{" { statement } "}" ;
    param       = IDENT ":" type ;
    const_decl  = "const" IDENT ":" type "=" expression ";" ;
    enum_decl   = "enum" IDENT "{" IDENT [ "=" expression ]
@@ -31,7 +32,7 @@ A ``.ess`` file is a sequence of function definitions and bitstruct definitions:
    field       = IDENT ":" type [ "[" INTEGER "]" ] [ "," | ";" ] |
                  "pad" ":" INTEGER ";" ;
 
-- At least one function must exist, and it must be named ``main``.
+- At least one function must exist, and it must be named ``main`` — unless ``--test`` synthesizes one from the file's test blocks.
 - Function names must be unique.
 - Parameters are ``name: type`` pairs, separated by commas. They are ordinary locals inside the function and may be reassigned.
 - ``-> type`` is optional. A function without it is a procedure; it still returns ``u64`` ``0`` when it falls off the end.
@@ -86,6 +87,25 @@ External functions
 - The name is emitted as an external assembler symbol (``extern`` in NASM, ``.extern`` in GNU ``as``), and calls use the target's C calling convention.
 - Link the providing library with ``-l<lib>`` (and ``-L<path>`` for a search directory). On ELF targets the compiler passes the platform dynamic loader and the ``-l`` flags to ``ld``.
 - Extern declarations participate in name resolution and arity checking like ordinary functions. ``main`` cannot be extern, and the bytecode backend rejects extern calls.
+
+.. _test-blocks:
+
+Test blocks
+~~~~~~~~~~~
+
+.. code-block:: text
+
+   test "crc32 known vector" {
+       let data: ptr<u8> = "123456789";
+       assert((crc32(data, 9) & 0xFFFFFFFF) == 0xCBF43926);
+   }
+
+- A ``test`` block is a top-level declaration whose body holds ordinary statements. The description string names it in output. The body cannot contain ``ret``: a test block is not a function you return from.
+- ``essc --test file.ess -o runner`` builds a synthetic ``main()`` that runs every test block in declaration order (including blocks pulled in by ``use``), prints ``[PASS] <description>`` after each passing block and an ``N passed`` summary, then exits ``0``. An existing user ``main()`` is replaced, so ``--test`` runs only the test blocks.
+- A failed ``assert`` writes ``essc: assert failed: test "<description>", line <N>`` to stderr and exits ``1`` immediately; that block gets no ``[PASS]`` line.
+- A normal build (``essc file.ess -o out``) strips every test block before analysis, so production binaries and bare-metal images carry zero test overhead. A file with only test blocks and no ``main()`` therefore compiles under ``--test`` alone.
+- ``--test`` combines with ``-dr`` and with every native target. The bytecode backend is a subset (see `§11 <11-current-limitations_>`_): because ``assert`` lowers to ``if``, test programs that use it do not compile to bytecode yet.
+- ``assert`` is also allowed in ordinary functions, where the failure message names only the source line.
 
 .. _2-comments-and-whitespace:
 
@@ -524,6 +544,17 @@ Creates a fixed-capacity arena for the duration of the block. See `04-MEMORY-AND
 
 Returns a 64-bit value. The value is placed in ``rax``; the generated epilogue restores ``rsp``/``rbp`` and returns. ``ret;`` without an expression returns ``0`` and is convenient in procedures. A function that falls off the end implicitly returns ``0`` (the code generator appends ``mov rax, 0`` before the epilogue).
 
+.. _assert:
+
+``assert``
+~~~~~~~~~~
+
+.. code-block:: text
+
+   assert(condition);
+
+Evaluates the condition and, when it is zero, writes ``essc: assert failed: test "<description>", line <N>`` to stderr — ``essc: assert failed: line <N>`` outside a test block — and terminates the process with exit code ``1``. The message is fixed at compile time, so no runtime formatting is involved. The statement lowers to an ``if`` plus ``sys_write(2, ...)`` and ``sys_exit(1)``, which is why it works on every native target; see `§11 <11-current-limitations_>`_ for the bytecode backend.
+
 .. _raw:
 
 ``raw``
@@ -687,9 +718,10 @@ Special statement-only forms:
 .. code-block:: text
 
    sys_write(fd, ptr, len);   // 3 arguments, no result
+   sys_exit(code);            // 1 argument, terminates with that exit code
    send_buffer(value);        // 1 argument, ownership sink, emits no code
 
-``sys_write`` is **not** an expression builtin; it can only be used as a statement. The socket builtins, ``argc``, ``argv``, ``rdtsc``, and the file builtins are expression builtins. ``sys_open``, ``sys_read``, ``sys_close``, and ``sys_run`` may also be used in statement position; their result is then discarded.
+``sys_write`` and ``sys_exit`` are **not** expression builtins; they can only be used as statements. ``sys_exit`` ends the process immediately with the given exit code (on bare-metal targets without an exit service it hangs, like ``main`` returning). The socket builtins, ``argc``, ``argv``, ``rdtsc``, and the file builtins are expression builtins. ``sys_open``, ``sys_read``, ``sys_close``, and ``sys_run`` may also be used in statement position; their result is then discarded.
 
 Any other ``name(...)`` in statement position is resolved as a user-defined function call. If no function with that name exists, it is rejected as ``unknown function``. Calls to user functions are also valid expressions, as shown in `§1 <1-program-structure>`_.
 
@@ -792,7 +824,7 @@ These are real behaviours of the current compiler, not bugs in the documentation
 7. **No module system or globals.**
 8. **Register bindings are physical and unsafe.** The backend does not preserve bound registers across helper calls. Prefer callee-saved registers (``rbx``, ``r12``–``r15``) for values that must survive syscalls.
 9. **Aggregate operations are field/element based.** There are no aggregate initializers, whole-struct assignment, or struct return-by-value; use fields and elements.
-10. **Bytecode backend is a subset.** It supports unary operators, ``sizeof``, straight-line user-function calls, and ``switch``, but no ``if``/``while``, so recursive calls cannot terminate there; struct/array values and extern calls are rejected. See `11-EVM-BYTECODE.md <11-EVM-BYTECODE.rst>`_.
+10. **Bytecode backend is a subset.** It supports unary operators, ``sizeof``, straight-line user-function calls, and ``switch``, but no ``if``/``while``, so recursive calls cannot terminate there and ``assert`` (which lowers to ``if``) does not compile to bytecode; struct/array values and extern calls are rejected. See `11-EVM-BYTECODE.md <11-EVM-BYTECODE.rst>`_.
 
 .. _12-next:
 

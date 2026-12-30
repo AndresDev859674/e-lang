@@ -49,6 +49,7 @@ make clean && make            # build ./essc and ./essvm
 ./essc examples/hello.ess -o build/hello && ./build/hello
 make test                     # core suite: language, apps, VM, bootstrap, -nn, direct-run, PE shapes, lib vectors
 make test-lib                 # bundled lib/hash.ess + lib/crypto.ess RFC/NIST vectors
+make test-unit                # essc --test runner, failing assert, test stripping
 make test-cross               # all 12 targets / cross-toolchain checks (optional deps)
 make test-no-nasm             # only the in-process x86-64/PE writer (-nn)
 make test-direct-run          # direct-run (memfd/temp exe, argv forwarding, fallback, shebang)
@@ -201,9 +202,15 @@ Target quick reference (authoritative table in `src/target.c`):
 | bytecode + VM | 8 slots | target-independent | `codegen_bytecode.c` + `vm/` | `.essb` (`essc --emit-bytecode`, `--vm`, `essvm`) |
 
 CLI surface (see `src/main.c`): `essc <input.ess> [-o output] [--target=...]
-[--endian=little|big] [--emit-asm] [--emit-bytecode] [--vm] [-nn|--no-nasm]
-[-dr|--direct-run [-- args...]] [--linker=builtin|zig|ld] [-l<lib>] [-L<path>]
-[--org=<addr>] [--boot]` and the `essc build [-f build.ess]` subcommand.
+[--endian=little|big] [--emit-asm] [--emit-bytecode] [--vm] [--test]
+[-nn|--no-nasm] [-dr|--direct-run [-- args...]] [--linker=builtin|zig|ld]
+[-l<lib>] [-L<path>] [--org=<addr>] [--boot]` and the
+`essc build [-f build.ess]` subcommand.
+`--test` builds the unit-test runner: top-level `test "..." { ... }` blocks
+with `assert(cond);` run in declaration order (`[PASS] <name>` per block,
+`N passed` summary); a failed assert exits 1 with the test name and line on
+stderr, and normal builds strip test blocks entirely (see
+`make test-unit` and `examples/unit_test_demo.ess`).
 `-dr`/`--direct-run` compiles and executes without leaving output files on disk;
 arguments after the `.ess` input or after `--` become program `argv(1)...`, and a
 first-line `#!...` shebang is skipped by the lexer.
@@ -219,8 +226,8 @@ make clean && make && make test
 ```
 
 `make test` builds `essc` and `essvm` and runs bootstrap, apps, comments, `use`,
-build system, tools, extern, SDL (skips if SDL2 is absent), `-nn`, and direct-run
-checks.
+unit tests, build system, tools, extern, SDL (skips if SDL2 is absent), `-nn`,
+and direct-run checks.
 If your change touches any backend, platform layer, calling convention,
 syscall helper, linker, or endianness handling, also run:
 
@@ -234,7 +241,7 @@ Useful focused targets while developing: `make test-apps`, `make test-tools`,
 `make test-targets`, `make test-x86-16`, `make test-arm32`,
 `make test-riscv64`, `make test-mips-ppc-asm`, `make test-win32`,
 `make test-win64`, `make test-structs-cross`, `make test-switch-cross`,
-`make test-direct-run`, `make bootstrap`. Cross targets print skip messages when
+`make test-direct-run`, `make test-unit`, `make bootstrap`. Cross targets print skip messages when
 optional toolchains or QEMU/Wine are missing; do not make them hard-fail on absent
 optional tools.
 
@@ -243,6 +250,7 @@ Manual smoke for generated code:
 ```console
 ./essc examples/hello.ess --emit-asm -o build/hello && ./build/hello
 ./essc --emit-bytecode -o build/vm_test.essb examples/vm_test.ess && ./essvm build/vm_test.essb
+./essc --test examples/unit_test_demo.ess -o build/ut_demo && ./build/ut_demo
 ./essc -nn examples/hello.ess -o build/hello_nn && ./build/hello_nn
 ./essc -dr examples/hello.ess && ./essc -dr examples/cli_wordcount.ess 'the quick brown fox'
 ./essc --target=win64 --emit-asm examples/hello.ess -o build/hello_win64

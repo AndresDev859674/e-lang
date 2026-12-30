@@ -147,7 +147,7 @@ Without flakes, `nix-build default.nix` builds the same package. The installed `
 ### CLI
 
 ```text
-usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--org=addr] [--boot] [--linker=builtin|zig|ld] [-l<lib>] [-L<path>] [--emit-asm | --emit-bytecode | --vm] [-nn | --no-nasm] [-dr | --direct-run [-- args...]]
+usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--org=addr] [--boot] [--linker=builtin|zig|ld] [-l<lib>] [-L<path>] [--emit-asm | --emit-bytecode | --vm] [--test] [-nn | --no-nasm] [-dr | --direct-run [-- args...]]
        essc build [-f build.ess]
 ```
 
@@ -167,6 +167,7 @@ usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--o
 | `--emit-asm` | Keep the generated `<output>.asm` next to the executable. |
 | `--emit-bytecode` | Write an `.essb` bytecode file instead of a native binary. |
 | `--vm` | Compile to bytecode and execute it immediately. |
+| `--test` | Build the test runner: executes every `test "..." { ... }` block instead of `main()` and exits non-zero on a failed `assert`. Normal builds strip test blocks entirely. |
 
 ```console
 $ ./essc examples/hello.ess --emit-asm -o build/hello   # keep build/hello.asm
@@ -215,6 +216,40 @@ completion and from a ``SIGINT``/``SIGTERM``/``SIGHUP``/``SIGQUIT`` handler, so 
 interrupted run does not leave directories behind. If the kernel refuses to execute
 the in-memory image, direct-run falls back to that on-disk build rather than
 reporting a bare exit status of 127.
+
+### Unit testing (`--test`)
+
+Unit testing is part of the language, with no framework or external runner.
+A top-level `test "description" { ... }` block holds ordinary statements
+plus `assert(cond);`:
+
+```ess
+use "lib/hash.ess";
+
+test "crc32 known vector" {
+    let data: ptr<u8> = "123456789";
+    assert((crc32(data, 9) & 0xFFFFFFFF) == 0xCBF43926);
+}
+```
+
+`essc --test file.ess -o run_tests` compiles the file with a synthesized
+test-runner `main()` that runs every test block in declaration order (an
+existing user `main()` is replaced), prints `[PASS] <description>` after
+each passing block and an `N passed` summary, then exits `0`. A failed
+`assert` writes `essc: assert failed: test "<description>", line <N>` to
+stderr and exits `1` immediately. `--test` combines with `-dr`
+(`essc --test -dr file.ess`) and with every native `--target`.
+
+Normal builds (`essc file.ess -o out`) strip all test blocks before
+analysis, so production binaries and bare-metal images carry zero test
+overhead; a file with only test blocks and no `main()` therefore compiles
+under `--test` alone. `assert(cond);` also works in ordinary functions,
+where the diagnostic names only the source line.
+
+`examples/unit_test_demo.ess` exercises `lib/hash.ess` plus struct/enum
+logic from four test blocks. `make test-unit` — part of `make test` —
+checks the passing runner, the failing-assert exit code, and that normal
+builds ignore test blocks.
 
 ### Bundled modules (`lib/`)
 
@@ -430,6 +465,7 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | **Extern C ABI** | `extern fn SDL_Init(flags: u32) -> u32;` bodyless declarations, `extern` assembly symbols, and `-l<lib>`/`-L<path>` dynamic linking against native shared libraries. |
 | **Direct emitter** | `-nn` / `--no-nasm` encodes x86-64 machine code in-process and writes ELF64 or PE32+ directly, with no external assembler or linker. |
 | **Direct-run** | `-dr` / `--direct-run` compiles and executes without leaving files on disk (Linux memfd, Windows self-deleting temp executable), forwards `argv(1)...`, skips a first-line shebang, and falls back to a self-deleting assembler/linker build when needed. |
+| **Unit testing** | Top-level `test "..." { ... }` blocks with `assert(cond);`; `essc --test` runs them through a synthesized runner (`[PASS] <name>` per block, `N passed` summary, exit `0`), a failed assert prints the test name and line to stderr and exits `1`, and normal builds strip every test block (`make test-unit`). |
 | **Constants & enums** | `const MAX: u64 = 64;` at top level or locally, `enum State { IDLE = 0, RUNNING, ERROR }`, and qualified access such as `State.RUNNING`. |
 | **Switch** | `switch (v) { case State.IDLE => { ... } case 1 => { ... } default => { ... } }`, with duplicate case labels rejected. |
 | **Control flow** | `if`/`else`, `while`, comparisons, arithmetic (`+ - * / %`), shifts and bitwise operators (`<< >> & | ^`). |
@@ -454,6 +490,7 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | `examples/net_echo.ess` | TCP echo, per-connection arena | echoes `E// echo` |
 | `examples/fail_move.ess` | rejected use-after-move | one-line diagnostic |
 | `examples/fail_scope.ess` | rejected arena escape | one-line diagnostic |
+| `examples/unit_test_demo.ess` | `test` blocks + `assert`, run by `essc --test` (no `main()`) | `[PASS]` × 4 then `4 passed` |
 | `examples/cli_wordcount.ess` | CLI text stats with `str`, `vec<T>`, session | `wordcount v1`, `lines=1`, `words=4`, `chars=19`, `longest=5` |
 | `examples/kv_config_parser.ess` | `@high` formatting + `@low` zero-copy slices | `kv-config: zero-copy` and three `key=value` lines |
 | `examples/algo_sort_search.ess` | insertion sort + binary search with a vector | `sorted:3 7 8 11 19 25 42`, `found 19 at 4` |
@@ -546,6 +583,12 @@ fn main() -> u64 {
     } // ess_arena_destroy injected here
 
     ret 0;
+}
+
+// Zero-dependency unit tests: stripped from normal builds,
+// run by `essc --test` (which replaces main with a runner).
+test "counter math" {
+    assert(1 + 1 == 2);
 }
 ```
 

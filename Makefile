@@ -27,7 +27,7 @@ VM_OBJECTS := $(BUILD_DIR)/vm/essvm.o $(BUILD_DIR)/vm/vm.o \
 
 .PHONY: all clean test bootstrap advanced test-advanced test-endian \
         test-targets test-cross test-x86-16 test-arm32 test-riscv64 \
-        test-apps test-comments test-use test-lib test-build-sys test-tools test-extern test-sdl test-no-nasm test-direct-run test-structs-cross test-switch-cross test-mips-ppc test-win32 test-win64 test-mips-ppc-asm
+        test-apps test-comments test-use test-lib test-unit test-build-sys test-tools test-extern test-sdl test-no-nasm test-direct-run test-structs-cross test-switch-cross test-mips-ppc test-win32 test-win64 test-mips-ppc-asm
 
 all: $(TARGET) $(VM_TARGET)
 
@@ -175,6 +175,33 @@ test-lib: $(TARGET)
 	  test "$$out" = "$$expected" && \
 	  rm -rf $(BUILD_DIR)/prefix $(BUILD_DIR)/lib_scratch && \
 	  echo "Library test passed: prefix install resolves <prefix>/share/e-lang/lib"
+
+# Zero-dependency unit testing: `test "..." { ... }` blocks, assert(...),
+# and the essc --test runner. Normal builds must strip every test block.
+test-unit: $(TARGET)
+	@mkdir -p $(BUILD_DIR)
+	@./$(TARGET) --test examples/unit_test_demo.ess -o $(BUILD_DIR)/ut_demo && \
+	  out="$$($(BUILD_DIR)/ut_demo)" && \
+	  expected="$$(printf '[PASS] crc32 known vectors\n[PASS] fnv1a_64 and djb2_64 of hello\n[PASS] struct field math\n[PASS] enum classify\n4 passed')" && \
+	  test "$$out" = "$$expected" && \
+	  echo "Unit test passed: --test runner (4 blocks, lib/hash.ess + struct/enum)"
+	@printf 'test "failing assert" {\n    assert(0);\n}\n' \
+	  > $(BUILD_DIR)/ut_fail.ess && \
+	  ./$(TARGET) --test $(BUILD_DIR)/ut_fail.ess -o $(BUILD_DIR)/ut_fail && \
+	  if $(BUILD_DIR)/ut_fail > $(BUILD_DIR)/ut_fail.out \
+	    2> $(BUILD_DIR)/ut_fail.err; then \
+	    echo "failing assert did not exit non-zero"; exit 1; \
+	  fi && \
+	  grep -q 'assert failed: test "failing assert", line 2' \
+	    $(BUILD_DIR)/ut_fail.err && \
+	  test ! -s $(BUILD_DIR)/ut_fail.out && \
+	  echo "Unit test check: failing assert exits 1 with test name and line"
+	@printf 'test "stripped in normal builds" {\n    assert(0);\n}\n\nfn main() -> u64 {\n    sys_write(1, "prod", 4);\n    ret 0;\n}\n' \
+	  > $(BUILD_DIR)/ut_strip.ess && \
+	  ./$(TARGET) $(BUILD_DIR)/ut_strip.ess -o $(BUILD_DIR)/ut_strip && \
+	  out="$$($(BUILD_DIR)/ut_strip)" && \
+	  test "$$out" = "prod" && \
+	  echo "Unit test check: normal build strips test blocks cleanly"
 
 # Lexer checks for C-style block comments.
 test-comments: $(TARGET)
@@ -425,7 +452,7 @@ test-direct-run: $(TARGET)
 	  echo "Direct-run check: non-host target rejected (one line)"
 
 # Core language + bootstrap checks.
-test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments test-use test-lib test-build-sys test-tools test-extern test-sdl test-no-nasm test-direct-run
+test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments test-use test-lib test-unit test-build-sys test-tools test-extern test-sdl test-no-nasm test-direct-run
 	@mkdir -p $(BUILD_DIR)
 	@./$(TARGET) examples/hello.ess -o $(BUILD_DIR)/hello && \
 	  output="$$($(BUILD_DIR)/hello)" && \

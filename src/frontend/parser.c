@@ -27,6 +27,10 @@ typedef struct {
     Program *program;
     char error[256];
 
+    /* Name of the test block currently being parsed, or NULL outside one.
+     * Borrowed from the Function being built; used for assert diagnostics. */
+    const char *current_test;
+
     /* Compile-time constants seen so far. Enum members are stored under
      * "Enum.Member"; the table lives for the whole compilation unit. */
     struct {
@@ -1514,6 +1518,11 @@ static int parse_stmt(Parser *p, Stmt *out)
     }
 
     if (token->kind == TOK_RET) {
+        if (p->current_test != NULL) {
+            set_error(p, "line %d: 'ret' is not allowed inside a test block",
+                      token->line);
+            return 0;
+        }
         ++p->pos;
         out->kind = STMT_RET;
         if (peek(p)->kind == TOK_SEMI) {
@@ -1527,6 +1536,31 @@ static int parse_stmt(Parser *p, Stmt *out)
         if (!parse_expr(p, &out->value) || !expect(p, TOK_SEMI, "';'", NULL)) {
             goto stmt_error;
         }
+        return 1;
+    }
+
+    if (token->kind == TOK_ASSERT) {
+        char message[256];
+
+        ++p->pos;
+        out->kind = STMT_ASSERT;
+        if (!expect(p, TOK_LPAREN, "'(' after 'assert'", NULL) ||
+            !parse_expr(p, &out->cond) ||
+            !expect(p, TOK_RPAREN, "')' after assert condition", NULL) ||
+            !expect(p, TOK_SEMI, "';' after assert", NULL)) {
+            goto stmt_error;
+        }
+        /* The runtime failure message is fixed at parse time so it carries
+         * the test name and source line without any runtime formatting. */
+        if (p->current_test != NULL) {
+            snprintf(message, sizeof(message),
+                     "essc: assert failed: test \"%s\", line %d\n",
+                     p->current_test, out->line);
+        } else {
+            snprintf(message, sizeof(message),
+                     "essc: assert failed: line %d\n", out->line);
+        }
+        out->name = ess_strndup(message, strlen(message));
         return 1;
     }
 
@@ -2147,6 +2181,85 @@ static int parse_enum(Parser *p)
     return 1;
 }
 
+static int function_name_taken(const Program *program, const char *name)
+{
+    size_t i;
+
+    for (i = 0; i < program->function_count; ++i) {
+        if (strcmp(program->functions[i].name, name) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* test "description" { ... } — a top-level test block. It parses into a
+ * normal function flagged is_test so analysis and code generation treat it
+ * like any other function; normal builds drop it via ast_strip_tests() and
+ * --test wires the blocks into the synthesized runner. */
+static int parse_test(Parser *p)
+{
+    Function function;
+    const Token *name_tok;
+    const char *saved_test;
+    char generated[64];
+    int n = 0;
+    size_t i;
+
+    memset(&function, 0, sizeof(function));
+    function.mode = MODE_LOW;
+    function.is_test = 1;
+    function.return_type = TYPE_U64;
+    function.return_width = 64;
+    function.return_endian = ENDIAN_DEFAULT;
+    ++p->pos; /* 'test' */
+    if (!expect(p, TOK_STR, "test name string after 'test'", &name_tok)) {
+        return 0;
+    }
+    function.line = name_tok->line;
+    function.test_name = ess_strndup((const char *)name_tok->str,
+                                     name_tok->str_len);
+    /* Internal symbol; skip any name the unit already uses. */
+    for (;;) {
+        snprintf(generated, sizeof(generated), "ess_test_%d", n);
+        if (!function_name_taken(p->program, generated)) {
+            break;
+        }
+        ++n;
+    }
+    function.name = ess_strndup(generated, strlen(generated));
+    saved_test = p->current_test;
+    if (!expect(p, TOK_LBRACE, "'{'", NULL)) {
+        goto test_error;
+    }
+    p->current_test = function.test_name;
+    while (peek(p)->kind != TOK_RBRACE) {
+        Stmt stmt;
+        if (peek(p)->kind == TOK_EOF) {
+            set_error(p, "line %d: expected '}'", peek(p)->line);
+            goto test_error;
+        }
+        if (!parse_stmt(p, &stmt)) {
+            goto test_error;
+        }
+        ast_add_stmt(&function, stmt);
+    }
+    ++p->pos;
+    p->current_test = saved_test;
+    ast_add_function(p->program, function);
+    return 1;
+
+test_error:
+    p->current_test = saved_test;
+    free(function.name);
+    free(function.test_name);
+    for (i = 0; i < function.body_count; ++i) {
+        free_stmt_content(&function.body[i]);
+    }
+    free(function.body);
+    return 0;
+}
+
 static int parse_unit(Parser *parser)
 {
     while (peek(parser)->kind != TOK_EOF) {
@@ -2226,12 +2339,122 @@ static int parse_unit(Parser *parser)
             if (!parse_enum(parser)) {
                 return 0;
             }
+        } else if (peek(parser)->kind == TOK_TEST) {
+            if (!parse_test(parser)) {
+                return 0;
+            }
         } else {
-            set_error(parser, "line %d: expected 'fn', 'bitstruct' or 'use'", peek(parser)->line);
+            set_error(parser, "line %d: expected 'fn', 'test', 'bitstruct' or 'use'", peek(parser)->line);
             return 0;
         }
     }
     return 1;
+}
+
+/* Appends `name();` — a call to a zero-argument function. */
+static void add_call_stmt(Function *function, const char *name, int line)
+{
+    Stmt call;
+
+    memset(&call, 0, sizeof(call));
+    call.kind = STMT_CALL;
+    call.line = line;
+    call.name = ess_strndup(name, strlen(name));
+    ast_add_stmt(function, call);
+}
+
+/* Appends `sys_write(1, text, length);`. */
+static void add_write_stmt(Function *function, Program *program,
+                           const char *text, size_t length, int line)
+{
+    Stmt write;
+    size_t i;
+
+    memset(&write, 0, sizeof(write));
+    write.kind = STMT_CALL;
+    write.line = line;
+    write.name = ess_strndup("sys_write", 9);
+    write.arg_count = 3;
+    write.args = (Expr *)ess_malloc(3 * sizeof(*write.args));
+    memset(write.args, 0, 3 * sizeof(*write.args));
+    write.args[0].kind = EXPR_INT;
+    write.args[0].int_value = 1; /* stdout */
+    write.args[1].kind = EXPR_STRING;
+    write.args[1].string_index = ast_add_string(program,
+                                                (const unsigned char *)text,
+                                                length);
+    write.args[1].string_length = length;
+    write.args[2].kind = EXPR_INT;
+    write.args[2].int_value = (long long)length;
+    for (i = 0; i < 3; ++i) {
+        write.args[i].line = line;
+        write.args[i].arena_id = -1;
+    }
+    ast_add_stmt(function, write);
+}
+
+/* Builds the synthetic `main` for `essc --test`: every test block runs in
+ * declaration order, each followed by "[PASS] <name>", then a "<N> passed"
+ * summary. Returns without touching the program when there are no test
+ * blocks. A user main() is dropped — the runner replaces it, so `--test`
+ * executes only the test blocks. */
+void parser_build_test_runner(Program *program)
+{
+    Function runner;
+    size_t test_count = 0;
+    size_t i;
+    size_t kept = 0;
+    char summary[64];
+
+    for (i = 0; i < program->function_count; ++i) {
+        if (program->functions[i].is_test) {
+            ++test_count;
+        }
+    }
+    if (test_count == 0) {
+        return;
+    }
+
+    for (i = 0; i < program->function_count; ++i) {
+        if (strcmp(program->functions[i].name, "main") == 0) {
+            ast_free_function(&program->functions[i]);
+            continue;
+        }
+        if (kept != i) {
+            program->functions[kept] = program->functions[i];
+        }
+        ++kept;
+    }
+    program->function_count = kept;
+
+    memset(&runner, 0, sizeof(runner));
+    runner.name = ess_strndup("main", 4);
+    runner.line = 1;
+    runner.mode = MODE_LOW;
+    runner.return_type = TYPE_U64;
+    runner.return_width = 64;
+    runner.return_endian = ENDIAN_DEFAULT;
+
+    for (i = 0; i < program->function_count; ++i) {
+        const Function *test = &program->functions[i];
+        char *pass;
+        size_t pass_len;
+
+        if (!test->is_test) {
+            continue;
+        }
+        add_call_stmt(&runner, test->name, test->line);
+        pass_len = strlen(test->test_name) + 16;
+        pass = (char *)ess_malloc(pass_len);
+        snprintf(pass, pass_len, "[PASS] %s\n", test->test_name);
+        add_write_stmt(&runner, program, pass, strlen(pass), test->line);
+        free(pass);
+    }
+
+    snprintf(summary, sizeof(summary), "%zu passed\n", test_count);
+    add_write_stmt(&runner, program, summary, strlen(summary), runner.line);
+
+    ast_add_function(program, runner);
 }
 
 int parser_parse_file(const Token *tokens, size_t count,

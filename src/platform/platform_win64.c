@@ -57,7 +57,7 @@ void platform_win64_emit_program_entry(FILE *out, const char *entry_label)
 void platform_win64_emit_exit_helper(FILE *out)
 {
     fprintf(out, "ess_exit:\n");
-    fprintf(out, "    mov rcx, rax\n");
+    /* arg1 (the exit code) arrives in rcx under the MS x64 ABI. */
     fprintf(out, "    push rbp\n");
     fprintf(out, "    mov rbp, rsp\n");
     fprintf(out, "    and rsp, -16\n");

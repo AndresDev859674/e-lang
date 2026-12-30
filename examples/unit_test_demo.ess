@@ -1,0 +1,82 @@
+// Zero-dependency unit testing demo: `test "..." { ... }` blocks with
+// assert(...), run by `essc --test`.
+//
+//   essc --test examples/unit_test_demo.ess -o build/ut_demo && ./build/ut_demo
+//
+// Every assert prints a diagnostic and exits 1 on failure; passing runs
+// print "[PASS] <name>" per block and an "N passed" summary. This file
+// has no main(): the compiler synthesizes the test runner. A normal
+// build (`essc examples/unit_test_demo.ess -o out`) strips all test
+// blocks, so production binaries carry zero test overhead.
+
+use "lib/hash.ess";
+
+struct Vec2 {
+    x: u64,
+    y: u64,
+}
+
+enum State {
+    IDLE = 0,
+    RUNNING = 1,
+    ERROR = 2,
+}
+
+fn sum_vec(p: ptr<Vec2>) -> u64 {
+    ret p.x + p.y;
+}
+
+fn classify(v: u64) -> u64 {
+    switch (v) {
+        case State.IDLE => { ret 10; }
+        case State.RUNNING => { ret 20; }
+        case State.ERROR => { ret 30; }
+        default => { ret 99; }
+    }
+    ret 99;
+}
+
+test "crc32 known vectors" {
+    let digits: ptr<u8> = "123456789";
+    let letter: ptr<u8> = "a";
+    let empty: ptr<u8> = "";
+
+    // IEEE 802.3 check values (RFC 2758 / zlib).
+    assert((crc32(digits, 9) & 0xFFFFFFFF) == 0xCBF43926);
+    assert((crc32(letter, 1) & 0xFFFFFFFF) == 0xE8B7BE43);
+    assert((crc32(empty, 0) & 0xFFFFFFFF) == 0x0);
+}
+
+test "fnv1a_64 and djb2_64 of hello" {
+    let s: ptr<u8> = "hello";
+    let h: u64 = 0;
+
+    h = fnv1a_64(s, 5);
+    assert((h >> 32) == 0xa430d846);
+    assert((h & 0xFFFFFFFF) == 0x80aabd0b);
+
+    h = djb2_64(s, 5);
+    assert(h == 0x310f923099);
+}
+
+test "struct field math" {
+    arena 128 {
+        let p: ptr<Vec2> = alloc(sizeof(Vec2));
+
+        p.x = 3;
+        p.y = 4;
+        assert(sum_vec(p) == 7);
+
+        p.x = 0;
+        p.y = 0;
+        assert(sum_vec(p) == 0);
+        assert(sizeof(Vec2) == 16);
+    }
+}
+
+test "enum classify" {
+    assert(classify(State.IDLE) == 10);
+    assert(classify(State.RUNNING) == 20);
+    assert(classify(State.ERROR) == 30);
+    assert(classify(7) == 99);
+}
