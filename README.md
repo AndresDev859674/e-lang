@@ -48,7 +48,7 @@ C++ buys power with endless complexity, implicit costs, and manual memory manage
 - **Zero-GC deterministic memory safety.** Memory comes from Arenas and Memory Sessions, is owned explicitly with `move`, and is released at scope exit—no borrow checker, no reference counting, no tracing collector, no hidden allocation.
 - **Explicit hybrid control.** `@low` gives cycle-accurate hardware access; `@high` gives `str`, `vec<T>`, `if`/`while`, and sessions. Both live in one universal language with no invisible barriers.
 - **General-purpose by default.** CLI tools, services, parsers, algorithms, games, and user-space apps are first-class programs here, not an afterthought to OS development.
-- **No heavy build system.** One command compiles a program: `essc input.ess -o output`. No manifests, no dependency resolver, no build graph. Direct source inclusion with `use "path/file.ess";` attaches your own `.ess` libraries; paths resolve relative to the current file, then the working directory; circular includes are rejected and each file is included once. When a project outgrows one command, an optional `build.ess` script drives `essc build` with the same zero-dependency toolchain.
+- **No heavy build system.** One command compiles a program: `essc input.ess -o output`. No manifests, no dependency resolver, no build graph. Direct source inclusion with `use "path/file.ess";` attaches your own `.ess` libraries; paths resolve relative to the current file, then the working directory, then the compiler's own bundled `lib/` modules; circular includes are rejected and each file is included once. When a project outgrows one command, an optional `build.ess` script drives `essc build` with the same zero-dependency toolchain.
 - **Hardware is first-class.** Raw bytes, inline NASM, explicit register binding, bit-exact structs, and native byte-order swaps remain language features.
 - **Pragmatic diagnostics.** The compiler does not nag about unused variables, widening, or raw addresses. It only stops on real memory-safety violations such as use-after-move or escaping arena pointers.
 - **Constrained hardware is a proof point, not the label.** The toolchain also fits a 16-bit IBM PC with 640KB RAM, which simply shows how little weight the design carries.
@@ -86,6 +86,7 @@ or run the test suites:
 ```console
 $ make test       # language, apps, comments, memory, ownership, hardware, VM, bootstrap
 $ make test-apps      # general-purpose CLI, config parser, sort/search apps
+$ make test-lib       # bundled lib/hash.ess + lib/crypto.ess known-answer vectors
 $ make test-advanced  # advanced: ELF reader, endianness, benchmark, TCP echo
 $ make test-cross     # all --target backends, boot sector, ARM/RISC-V UART
 ```
@@ -152,7 +153,7 @@ usage: essc <input.ess> [-o output] [--target=<name>] [--endian=little|big] [--o
 
 | Flag | Meaning |
 | --- | --- |
-| `-o <path>` | Output path. Defaults to the input name without `.ess`. |
+| `-o <path>` | Output path; missing parent directories are created. Defaults to the input name without `.ess`. |
 | `--target=<name>` | Backend/object format (see the target table below). Default `x86_64-linux`. |
 | `--endian=little` | Default byte order for unannotated multi-byte values (native default). |
 | `--endian=big` | Default byte order for unannotated multi-byte values. |
@@ -214,6 +215,44 @@ completion and from a ``SIGINT``/``SIGTERM``/``SIGHUP``/``SIGQUIT`` handler, so 
 interrupted run does not leave directories behind. If the kernel refuses to execute
 the in-memory image, direct-run falls back to that on-disk build rather than
 reporting a bare exit status of 127.
+
+### Bundled modules (`lib/`)
+
+Two pure-E// modules ship with the compiler: plain portable language only — no
+inline assembly, no globals, no allocation, no runtime — so they compile for
+every `--target`.
+
+| Module | Contents |
+| --- | --- |
+| `lib/hash.ess` | `crc32(data, len) -> u32` (IEEE 802.3, poly `0xEDB88320`), `fnv1a_64(data, len) -> u64`, `djb2_64(data, len) -> u64` |
+| `lib/crypto.ess` | `struct Sha256Ctx` with `sha256_init` / `sha256_update` / `sha256_final`, one-shot `sha256(data, len, out)`, `hex_encode(src, len, dst)`, `chacha20_xor(key, nonce, counter, input, output, len)` (RFC 8439), and `ct_memeq(a, b, len)` constant-time compare |
+
+```ess
+use "lib/hash.ess";
+use "lib/crypto.ess";
+
+fn main() -> u64 {
+    let data: ptr<u8> = "123456789";
+    let digest: u8[32];
+    let text: ptr<u8> = "abc";
+
+    let crc: u64 = crc32(data, 9) & 0xFFFFFFFF;   // 0xCBF43926
+    sha256(text, 3, digest);                       // ba7816bf...0015ad
+    ret crc;
+}
+```
+
+`use` paths are resolved against the directory of the including file first,
+then the working directory, then the compiler's own search root: the
+directory that holds `essc` (portable layout, `lib/` beside the binary) or
+`<prefix>/share/e-lang` (prefix installs such as Nix). `use "lib/hash.ess";`
+therefore works from any working directory, and the installer, the Nix
+package, and every release archive ship `lib/` in that layout.
+
+`examples/crypto_hash_test.ess` checks both modules against RFC/NIST
+known-answer values (CRC-32 check value, FNV-1a and DJB2 vectors, FIPS 180-4
+SHA-256 examples, the RFC 8439 ChaCha20 block vector) and is run by
+`make test-lib`, by `make test`, and through `-dr`.
 
 ### `essc build` and `build.ess`
 
@@ -357,9 +396,9 @@ Windows artifacts are published in three shapes:
 
 | Variant | Contents | Linking |
 | --- | --- | --- |
-| `windows-amd64`, `windows-386` (standard) | `essc.exe`, `essvm.exe`, `nasm.exe`, `LICENSE.nasm`, `LICENSE`, `README.md` | built-in C99 PE linker; no `ld.exe` or `zig.exe` |
+| `windows-amd64`, `windows-386` (standard) | `essc.exe`, `essvm.exe`, `nasm.exe`, `LICENSE.nasm`, `LICENSE`, `README.md`, `lib/` | built-in C99 PE linker; no `ld.exe` or `zig.exe` |
 | `windows-amd64-zig`, `windows-386-zig` | standard contents plus `zig.exe`, `LICENSE.zig`, and a minimal `zig/lib/std/` marker directory (not the full Zig library tree) | built-in linker by default; `--linker=zig` available |
-| `windows-amd64-minimal`, `windows-386-minimal` | `essc.exe`, `essvm.exe`, `LICENSE`, `README.md` | built-in linker; expects `nasm` on `PATH` |
+| `windows-amd64-minimal`, `windows-386-minimal` | `essc.exe`, `essvm.exe`, `LICENSE`, `README.md`, `lib/` | built-in linker; expects `nasm` on `PATH` |
 
 The built-in linker reads NASM's COFF object, resolves `.text`/`.data`/`.rdata`/`.bss`, applies x86 and x86-64 COFF relocations, and writes a PE32 or PE32+ image with a kernel32 import table and IAT. The standard package therefore needs only `nasm` to assemble sources.
 
@@ -383,7 +422,8 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | **Registers** | `reg rax name: u64 = value;` binds a variable to a physical register; the accepted names follow the selected `--target` (`r0`/`s2` on ARM/RISC-V, `ax`/`si` on x86-16). |
 | **General-purpose apps** | `str`, `vec<T>`, sessions, `if`/`while`, and zero-copy byte pointers in real CLI/parser/algorithm examples (`make test-apps`). |
 | **Comments** | `//` line comments and C-style `/* ... */` block comments with accurate line tracking and an EOF diagnostic. |
-| **Inclusion** | `use "path/file.ess";` top-level source inclusion; relative + working-directory resolution, duplicate suppression, circular-include rejection. |
+| **Inclusion** | `use "path/file.ess";` top-level source inclusion; relative + working-directory resolution, the compiler's own `lib/` modules as a final tier, duplicate suppression, circular-include rejection. |
+| **Bundled modules** | `lib/hash.ess` (`crc32`, `fnv1a_64`, `djb2_64`) and `lib/crypto.ess` (SHA-256, ChaCha20, `ct_memeq`, `hex_encode`) in portable E// with no runtime and no allocation; RFC/NIST vectors in `make test-lib`. |
 | **Targets** | Native backends selected by `--target`: x86-64 Linux/freestanding, x86-32, x86-16, ARM32, RISC-V64, Windows `win32`/`win64`, MIPS32/64, PowerPC32/64; `make test-cross`. |
 | **Endianness** | Explicit `be_*`/`le_*` types, `@endian(big|little)` bitstructs, `--endian=big`, little-endian targets, and big-endian MIPS/PowerPC targets with automatic `le_*`/`be_*` conversion. |
 | **Functions** | `fn name(a: u64, b: u64) -> u64 { ... }` declarations, typed parameters, nested calls, recursion, and `-`/`!`/`~` unary operators. |
@@ -424,6 +464,7 @@ Everything below is exercised by `make test`, `make test-apps`, and `make test-a
 | `examples/bare_ppc32.ess` | PowerPC `asm`, register binding, `le_u16` on big-endian | bytes `34 12` on PPC32 |
 | `examples/use_test.ess` | `use "..."` source inclusion + shared `bitstruct` | `use ok` |
 | `examples/use_lib.ess` | included `.ess` library | attached by `use_test.ess` |
+| `examples/crypto_hash_test.ess` | RFC/NIST vectors for `lib/hash.ess` + `lib/crypto.ess` | `crypto_hash_test: all ok` |
 | `examples/fn_calls_test.ess` | parameters, nested calls, recursion, unary `- ! ~` | `30 55 3628800 7 18446744073709551615 1 0` |
 | `examples/extern_fn_test.ess` | `extern fn` + `-lhelper_fn` shared library | `extern ok` |
 | `examples/structs_arrays_test.ess` | structs, `sizeof`, `ptr<Struct>`, fixed arrays, scaled indexing | `30 42 49 99 7 16 8 32 173` then `E//` |
@@ -479,6 +520,7 @@ The same language that produces a 512-byte boot sector also builds practical use
 
 ```ess
 use "my_lib.ess";            /* attach your own .ess library */
+use "lib/hash.ess";          /* or a bundled module: crc32/fnv1a_64/djb2_64 */
 
 /* A bit-exact network header, big-endian on the wire.
    Block comments and // line comments both work here. */
@@ -585,6 +627,7 @@ The commonly quoted “~14 ms” and “12 KB self-hosted compiler” are theref
 │       ├── vm.c             # E//VM interpreter
 │       └── essvm.c          # standalone VM entry point
 ├── src_ess/essc.ess         # self-hosted bootstrap compiler written in E//
+├── lib/                     # bundled pure-E// modules: hash.ess, crypto.ess
 ├── examples/                # apps, hardware, network, and negative examples
 ├── demos/                   # multi-file demo projects (project_demo)
 ├── tools/                   # E//-written developer tools (static safety auditor)

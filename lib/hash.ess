@@ -1,0 +1,58 @@
+/* lib/hash.ess — checksums and non-cryptographic hashes in pure E//.
+ *
+ * Every function here is plain portable E//: no inline assembly, no globals,
+ * no allocation, so the same source compiles for every target. Input bytes
+ * are read through ptr<u8> and byte loads are masked to 0xFF, which keeps
+ * results identical on little- and big-endian targets. These are integrity
+ * checksums, not security primitives — use lib/crypto.ess for that. */
+
+/* CRC-32 (IEEE 802.3): reflected, polynomial 0xEDB88320, final XOR
+ * 0xFFFFFFFF. The standard check value is crc32("123456789", 9) ==
+ * 0xCBF43926. Table-free bit-by-bit form, so there is no static table. */
+fn crc32(data: ptr<u8>, len: u64) -> u32 {
+    let crc: u64 = 0xFFFFFFFF;
+    let i: u64 = 0;
+    let bit: u64 = 0;
+    let c: u64 = 0;
+
+    while (i < len) {
+        c = (crc ^ data[i]) & 0xFF;
+        bit = 0;
+        while (bit < 8) {
+            /* c & 1 is 0 or 1; 0 - that is 0 or all-ones, so the polynomial
+             * is mixed in without a branch. */
+            c = (c >> 1) ^ (0xEDB88320 & (0 - (c & 1)));
+            bit = bit + 1;
+        }
+        crc = (crc >> 8) ^ c;
+        i = i + 1;
+    }
+    ret (~crc) & 0xFFFFFFFF;
+}
+
+/* FNV-1a 64-bit: xor each byte into the hash, then multiply by the prime.
+ * The offset basis 0xcbf29ce484222325 is at or above 2^63 and therefore
+ * cannot be written as one literal, so it is built from two halves. */
+fn fnv1a_64(data: ptr<u8>, len: u64) -> u64 {
+    let h: u64 = (0xcbf29ce4 << 32) | 0x84222325;
+    let i: u64 = 0;
+
+    while (i < len) {
+        h = (h ^ data[i]) * 0x100000001b3;
+        i = i + 1;
+    }
+    ret h;
+}
+
+/* DJB2: h = h * 33 + byte, seeded with 5381. Multiplication wraps modulo
+ * 2^64, which is the definition of the 64-bit variant. */
+fn djb2_64(data: ptr<u8>, len: u64) -> u64 {
+    let h: u64 = 5381;
+    let i: u64 = 0;
+
+    while (i < len) {
+        h = h * 33 + data[i];
+        i = i + 1;
+    }
+    ret h;
+}

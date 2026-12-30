@@ -370,6 +370,9 @@ Section "Core Compiler & VM" SecCore
   File "${SRC_DIR}/LICENSE"
   File "${SRC_DIR}/LICENSE.nasm"
   File "${SRC_DIR}/README.md"
+  SetOutPath "$INSTDIR\lib"
+  File /r "${SRC_DIR}/lib/*.*"
+  SetOutPath "$INSTDIR"
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${APP_KEY}" "InstallDir" "$INSTDIR"
@@ -399,7 +402,7 @@ Section "Add E// to User PATH" SecPath
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The essc compiler, the essvm bytecode VM, NASM, and license files."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The essc compiler, the essvm bytecode VM, NASM, the lib/ standard modules, and license files."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDocs} "Language reference, examples, tools, and demo projects."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "Add the install directory to your user PATH so essc and essvm work from CMD or PowerShell."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
@@ -413,6 +416,7 @@ Section "Uninstall"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\LICENSE.nasm"
   Delete "$INSTDIR\README.md"
+  RMDir /r "$INSTDIR\lib"
   RMDir /r "$INSTDIR\docs"
   RMDir /r "$INSTDIR\examples"
   Delete "$INSTDIR\Uninstall.exe"

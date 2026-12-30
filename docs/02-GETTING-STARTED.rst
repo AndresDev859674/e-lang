@@ -165,6 +165,7 @@ Rules:
 
 - The input **must** end in ``.ess``.
 - Without ``-o``, the output is the input path without the extension. With ``--emit-bytecode``, the default extension is ``.essb``.
+- Missing parent directories of the ``-o`` path are created automatically, so ``-o build/sub/prog`` works on its own. ``-dr`` never writes to disk and is unaffected.
 - ``--emit-asm`` still links a native executable; it just does not delete ``<output>.asm``.
 - If assembly or linking fails, ``essc`` keeps the ``.asm`` file and prints its path for debugging.
 - ``--target`` selects a native backend (``x86_64-linux``, ``x86_64-freestanding``, ``x86_32``, ``x86_16``, ``arm32``, ``riscv64``, ``win32``, ``win64``, ``mips32``, ``mips64``, ``ppc32``, ``ppc64``). Bytecode modes ignore it. See `12-PORTING-GUIDE.md <12-PORTING-GUIDE.rst>`_.
@@ -263,6 +264,8 @@ Individual targets
 | ``make test-endian``   | Runs native and ``--endian=big`` endian tests plus VM byte-order checks.  |
 +------------------------+---------------------------------------------------------------------------+
 | ``make test-advanced`` | Runs ``advanced``, ``test-endian``, ELF parsing, benchmark, and TCP echo. |
++------------------------+---------------------------------------------------------------------------+
+| ``make test-lib``      | Runs the bundled ``lib/hash.ess`` and ``lib/crypto.ess`` vectors.         |
 +------------------------+---------------------------------------------------------------------------+
 
 .. _6-a-tour-of-the-examples:

@@ -1,0 +1,182 @@
+use "lib/hash.ess";
+use "lib/crypto.ess";
+
+// RFC / NIST known-answer checks for lib/hash.ess and lib/crypto.ess.
+//
+//   crc32      IEEE 802.3 check value from RFC 2758 / zlib
+//   fnv1a_64   FNV-1a 64-bit offset-basis check value
+//   djb2_64    DJB2 64-bit of "hello"
+//   sha256     FIPS 180-4 example + NIST long-message vectors
+//   chacha20   RFC 8439 2.3.2 block function test vector
+//
+// Prints one line per check and exits non-zero if anything mismatches.
+
+fn put_hex(v: u64, n: u64, buf: ptr<u8>) {
+    let i: u64 = 0;
+
+    while (i < n) {
+        buf[i] = hex_digit((v >> ((n - 1 - i) * 4)) & 0xF);
+        i = i + 1;
+    }
+    sys_write(1, buf, n);
+    ret;
+}
+
+fn main() -> u64 {
+    let bad: u64 = 0;
+    let buf: u8[16];
+    let d: u8[32];
+    let hex: u8[129];
+    let key: u8[32] = [
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+        16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+    ];
+    let nonce: u8[12] = [0, 0, 0, 9, 0, 0, 0, 74, 0, 0, 0, 0];
+    let zeros: u8[64] = [0];
+    let ks: u8[64];
+    let pt: u8[64];
+    let enc: u8[64];
+    let dec: u8[64];
+    let big: u8[130];
+    let v: u64 = 0;
+    let h: u64 = 0;
+    let m: u64 = 0;
+    let i: u64 = 0;
+    let s9: ptr<u8> = "123456789";
+    let shello: ptr<u8> = "hello";
+    let sabc: ptr<u8> = "abc";
+    let s56: ptr<u8> = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    let eabc: ptr<u8> = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let eempty: ptr<u8> = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    let e56: ptr<u8> = "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1";
+    let elong: ptr<u8> = "1e3c4f4750c8c29bbfa9ced317788176b156d342e57f7777f62fd7221a44312f";
+    let eks: ptr<u8> = "10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e";
+
+    sys_write(1, "crc32 = ", 8);
+    v = crc32(s9, 9) & 0xFFFFFFFF;
+    put_hex(v, 8, buf);
+    sys_write(1, "\n", 1);
+    if (v != 0xCBF43926) {
+        bad = bad + 1;
+    }
+
+    sys_write(1, "fnv1a_64 = ", 11);
+    h = fnv1a_64(shello, 5);
+    put_hex(h, 16, buf);
+    sys_write(1, "\n", 1);
+    if ((h >> 32) != 0xa430d846) {
+        bad = bad + 1;
+    }
+    if ((h & 0xFFFFFFFF) != 0x80aabd0b) {
+        bad = bad + 1;
+    }
+
+    sys_write(1, "djb2_64 = ", 10);
+    h = djb2_64(shello, 5);
+    put_hex(h, 16, buf);
+    sys_write(1, "\n", 1);
+    if ((h >> 32) != 0x31) {
+        bad = bad + 1;
+    }
+    if ((h & 0xFFFFFFFF) != 0x0f923099) {
+        bad = bad + 1;
+    }
+
+    sha256(sabc, 3, d);
+    hex_encode(d, 32, hex);
+    sys_write(1, "sha256(abc) = ", 14);
+    sys_write(1, hex, 64);
+    sys_write(1, "\n", 1);
+    if (ct_memeq(hex, eabc, 64) != 1) {
+        bad = bad + 1;
+    }
+
+    sha256(sabc, 0, d);
+    hex_encode(d, 32, hex);
+    sys_write(1, "sha256(empty) = ", 16);
+    sys_write(1, hex, 64);
+    sys_write(1, "\n", 1);
+    if (ct_memeq(hex, eempty, 64) != 1) {
+        bad = bad + 1;
+    }
+
+    sha256(s56, 56, d);
+    hex_encode(d, 32, hex);
+    sys_write(1, "sha256(56) = ", 13);
+    sys_write(1, hex, 64);
+    sys_write(1, "\n", 1);
+    if (ct_memeq(hex, e56, 64) != 1) {
+        bad = bad + 1;
+    }
+
+    // Multi-block message: exercises the mid-stream block compression in
+    // sha256_update as well as the final padding.
+    i = 0;
+    while (i < 130) {
+        big[i] = 97;
+        i = i + 1;
+    }
+    sha256(big, 130, d);
+    hex_encode(d, 32, hex);
+    sys_write(1, "sha256(130) = ", 14);
+    sys_write(1, hex, 64);
+    sys_write(1, "\n", 1);
+    if (ct_memeq(hex, elong, 64) != 1) {
+        bad = bad + 1;
+    }
+
+    // RFC 8439 2.3.2: keystream block1 of the published test vector.
+    chacha20_xor(key, nonce, 1, zeros, ks, 64);
+    hex_encode(ks, 64, hex);
+    sys_write(1, "chacha20_rfc8439 = ", 19);
+    if (ct_memeq(hex, eks, 128) == 1) {
+        sys_write(1, "ok\n", 3);
+    } else {
+        bad = bad + 1;
+        sys_write(1, "FAIL\n", 5);
+    }
+
+    // Encrypt then decrypt must restore the plaintext, and encryption must
+    // actually change it.
+    i = 0;
+    while (i < 64) {
+        pt[i] = 65 + (i % 26);
+        i = i + 1;
+    }
+    chacha20_xor(key, nonce, 1, pt, enc, 64);
+    chacha20_xor(key, nonce, 1, enc, dec, 64);
+    m = 0;
+    if (ct_memeq(pt, dec, 64) == 1) {
+        if (ct_memeq(pt, enc, 64) == 0) {
+            m = 1;
+        }
+    }
+    sys_write(1, "chacha20_roundtrip = ", 21);
+    if (m == 1) {
+        sys_write(1, "ok\n", 3);
+    } else {
+        bad = bad + 1;
+        sys_write(1, "FAIL\n", 5);
+    }
+
+    m = 0;
+    if (ct_memeq(sabc, sabc, 3) == 1) {
+        if (ct_memeq(sabc, shello, 3) == 0) {
+            m = 1;
+        }
+    }
+    sys_write(1, "ct_memeq = ", 11);
+    if (m == 1) {
+        sys_write(1, "ok\n", 3);
+    } else {
+        bad = bad + 1;
+        sys_write(1, "FAIL\n", 5);
+    }
+
+    if (bad != 0) {
+        sys_write(1, "crypto_hash_test: FAIL\n", 23);
+        ret 1;
+    }
+    sys_write(1, "crypto_hash_test: all ok\n", 25);
+    ret 0;
+}

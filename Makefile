@@ -15,6 +15,10 @@ INCLUDES := -I$(SRC_DIR) -I$(SRC_DIR)/frontend -I$(SRC_DIR)/codegen \
 DEMO_BUILD := $(firstword $(wildcard demos/project_demo/build.ess examples/project_demo/build.ess))
 DEMO_OUTPUT := $(if $(DEMO_BUILD),$(dir $(DEMO_BUILD))build/project_demo,)
 
+# Exact expected output of examples/crypto_hash_test.ess: RFC/NIST known-answer
+# vectors for lib/hash.ess and lib/crypto.ess. printf expands the \n escapes.
+CRYPTO_EXPECTED := crc32 = cbf43926\nfnv1a_64 = a430d84680aabd0b\ndjb2_64 = 000000310f923099\nsha256(abc) = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\nsha256(empty) = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\nsha256(56) = 248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1\nsha256(130) = 1e3c4f4750c8c29bbfa9ced317788176b156d342e57f7777f62fd7221a44312f\nchacha20_rfc8439 = ok\nchacha20_roundtrip = ok\nct_memeq = ok\ncrypto_hash_test: all ok
+
 SOURCES := $(wildcard $(SRC_DIR)/*.c $(SRC_DIR)/*/*.c)
 ESSC_SOURCES := $(filter-out $(SRC_DIR)/vm/essvm.c,$(SOURCES))
 OBJECTS := $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(ESSC_SOURCES))
@@ -23,7 +27,7 @@ VM_OBJECTS := $(BUILD_DIR)/vm/essvm.o $(BUILD_DIR)/vm/vm.o \
 
 .PHONY: all clean test bootstrap advanced test-advanced test-endian \
         test-targets test-cross test-x86-16 test-arm32 test-riscv64 \
-        test-apps test-comments test-use test-build-sys test-tools test-extern test-sdl test-no-nasm test-direct-run test-structs-cross test-switch-cross test-mips-ppc test-win32 test-win64 test-mips-ppc-asm
+        test-apps test-comments test-use test-lib test-build-sys test-tools test-extern test-sdl test-no-nasm test-direct-run test-structs-cross test-switch-cross test-mips-ppc test-win32 test-win64 test-mips-ppc-asm
 
 all: $(TARGET) $(VM_TARGET)
 
@@ -139,6 +143,38 @@ test-use: $(TARGET)
 	fi && test "$$(wc -l < $(BUILD_DIR)/circular.err)" -eq 1 && \
 	  grep -q "circular include" $(BUILD_DIR)/circular.err && \
 	  echo "Inclusion check: circular include rejected (one line)"
+
+# lib/hash.ess and lib/crypto.ess: pure E// hash and crypto modules checked
+# against RFC/NIST known-answer vectors, from this tree and from a directory
+# that cannot see lib/ relative to the source file.
+test-lib: $(TARGET)
+	@mkdir -p $(BUILD_DIR) && \
+	  expected="$$(printf '$(CRYPTO_EXPECTED)')" && \
+	  ./$(TARGET) examples/crypto_hash_test.ess -o $(BUILD_DIR)/crypto_hash_test && \
+	  actual="$$($(BUILD_DIR)/crypto_hash_test)" && \
+	  test "$$actual" = "$$expected" && \
+	  echo "Library test passed: crc32/fnv1a_64/djb2_64/sha256/chacha20/ct_memeq vectors"
+	@mkdir -p $(BUILD_DIR)/lib_scratch && rm -rf $(BUILD_DIR)/lib_scratch/* && \
+	  expected="$$(printf '$(CRYPTO_EXPECTED)')" && \
+	  (cd $(BUILD_DIR)/lib_scratch && \
+	    $(CURDIR)/$(TARGET) $(CURDIR)/examples/crypto_hash_test.ess -o crypto_hash_test) && \
+	  out="$$(cd $(BUILD_DIR)/lib_scratch && ./crypto_hash_test)" && \
+	  test "$$out" = "$$expected" && \
+	  rm -rf $(BUILD_DIR)/lib_scratch && \
+	  echo "Library test passed: use \"lib/...\" resolves from a foreign working directory"
+	@rm -rf $(BUILD_DIR)/prefix $(BUILD_DIR)/lib_scratch && \
+	  mkdir -p $(BUILD_DIR)/prefix/bin $(BUILD_DIR)/prefix/share/e-lang \
+	    $(BUILD_DIR)/lib_scratch && \
+	  cp $(TARGET) $(BUILD_DIR)/prefix/bin/ && \
+	  cp -r lib $(BUILD_DIR)/prefix/share/e-lang/ && \
+	  expected="$$(printf '$(CRYPTO_EXPECTED)')" && \
+	  (cd $(BUILD_DIR)/lib_scratch && \
+	    $(CURDIR)/$(BUILD_DIR)/prefix/bin/$(notdir $(TARGET)) \
+	      $(CURDIR)/examples/crypto_hash_test.ess -o crypto_hash_test) && \
+	  out="$$(cd $(BUILD_DIR)/lib_scratch && ./crypto_hash_test)" && \
+	  test "$$out" = "$$expected" && \
+	  rm -rf $(BUILD_DIR)/prefix $(BUILD_DIR)/lib_scratch && \
+	  echo "Library test passed: prefix install resolves <prefix>/share/e-lang/lib"
 
 # Lexer checks for C-style block comments.
 test-comments: $(TARGET)
@@ -289,6 +325,10 @@ test-direct-run: $(TARGET)
 	@out="$$(./$(TARGET) -dr examples/use_test.ess)" && \
 	  test "$$out" = "use ok" && \
 	  echo "Direct-run test passed: use include resolution"
+	@out="$$(./$(TARGET) -dr examples/crypto_hash_test.ess)" && \
+	  expected="$$(printf '$(CRYPTO_EXPECTED)')" && \
+	  test "$$out" = "$$expected" && \
+	  echo "Direct-run test passed: lib/hash.ess + lib/crypto.ess vectors"
 	@expected="$$(printf 'wordcount v1\nlines=1\nwords=1\nchars=6\nlongest=6')" && \
 	  out="$$(./$(TARGET) -dr examples/cli_wordcount.ess --help)" && \
 	  test "$$out" = "$$expected" && \
@@ -385,12 +425,30 @@ test-direct-run: $(TARGET)
 	  echo "Direct-run check: non-host target rejected (one line)"
 
 # Core language + bootstrap checks.
-test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments test-use test-build-sys test-tools test-extern test-sdl test-no-nasm test-direct-run
+test: $(TARGET) $(VM_TARGET) bootstrap test-apps test-comments test-use test-lib test-build-sys test-tools test-extern test-sdl test-no-nasm test-direct-run
 	@mkdir -p $(BUILD_DIR)
 	@./$(TARGET) examples/hello.ess -o $(BUILD_DIR)/hello && \
 	  output="$$($(BUILD_DIR)/hello)" && \
 	  test "$$output" = "Hello World!" && \
 	  echo "Hello test passed: 'Hello World!', exit 0"
+	@rm -rf $(BUILD_DIR)/nested && \
+	  ./$(TARGET) examples/hello.ess -o $(BUILD_DIR)/nested/dir/test_out && \
+	  test -d $(BUILD_DIR)/nested/dir && \
+	  test -x $(BUILD_DIR)/nested/dir/test_out && \
+	  test "$$($(BUILD_DIR)/nested/dir/test_out)" = "Hello World!" && \
+	  ./$(TARGET) --emit-bytecode -o $(BUILD_DIR)/nested/vm/prog.essb \
+	    examples/hello.ess && \
+	  test -f $(BUILD_DIR)/nested/vm/prog.essb && \
+	  rm -rf $(BUILD_DIR)/nested && \
+	  echo "Output test passed: missing parent directories created for -o"
+	@touch $(BUILD_DIR)/blocked && \
+	  if ./$(TARGET) examples/hello.ess -o $(BUILD_DIR)/blocked/prog \
+	    2> $(BUILD_DIR)/blocked.err; then \
+	    echo "output path over a regular file was not rejected"; exit 1; \
+	  fi && \
+	  grep -q "a file with that name already exists" $(BUILD_DIR)/blocked.err && \
+	  rm -f $(BUILD_DIR)/blocked $(BUILD_DIR)/blocked.err && \
+	  echo "Output check: output path over a regular file rejected (one line)"
 	@./$(TARGET) examples/arena_test.ess -o $(BUILD_DIR)/arena_test && \
 	  expected="$$(printf 'arena\nOK\narena\nHi\narena ok')" && \
 	  actual="$$($(BUILD_DIR)/arena_test)" && \
@@ -630,7 +688,7 @@ test-mips-ppc: test-mips-ppc-asm
 # keep their documented 64-bit restrictions.
 test-structs-cross: $(TARGET)
 	@mkdir -p $(BUILD_DIR)/targets
-	@for f in structs_arrays_test aggregate_init_test; do \
+	@for f in structs_arrays_test aggregate_init_test crypto_hash_test; do \
 	  for t in x86_64-linux x86_64-freestanding riscv64 mips64 ppc64 win64; do \
 	    out=$(BUILD_DIR)/targets/$${f}_$$t; \
 	    rm -f $$out.asm $$out.exe.asm; \

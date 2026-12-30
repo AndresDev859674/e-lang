@@ -47,7 +47,8 @@ area, and follow its verification checklist.
 ```console
 make clean && make            # build ./essc and ./essvm
 ./essc examples/hello.ess -o build/hello && ./build/hello
-make test                     # core suite: language, apps, VM, bootstrap, -nn, direct-run, PE shapes
+make test                     # core suite: language, apps, VM, bootstrap, -nn, direct-run, PE shapes, lib vectors
+make test-lib                 # bundled lib/hash.ess + lib/crypto.ess RFC/NIST vectors
 make test-cross               # all 12 targets / cross-toolchain checks (optional deps)
 make test-no-nasm             # only the in-process x86-64/PE writer (-nn)
 make test-direct-run          # direct-run (memfd/temp exe, argv forwarding, fallback, shebang)
@@ -158,6 +159,7 @@ Hard constraints for every change:
 │       ├── vm.c / vm.h       # slot-machine interpreter
 │       └── essvm.c           # standalone essvm executable
 ├── src_ess/essc.ess          # E//-written bootstrap compiler (stage1/stage2 pipeline)
+├── lib/                      # bundled pure-E// modules: hash.ess, crypto.ess
 ├── examples/                 # feature, hardware, network, negative test programs
 ├── demos/                    # project_demo, c_hybrid_demo, sdl_demo
 ├── tools/                    # build.ess and ess_audit.ess (static safety auditor)
@@ -267,6 +269,14 @@ and `.agents/` remain visible to git (not ignored).
   `.agents/skills/windows-pe-and-nsis/SKILL.md`.
 - **Version bumps, release notes, README badges, Nix/Flake, AUR, CI packaging:**
   use `.agents/skills/release-and-packaging/SKILL.md`.
+- **Bundled modules:** `lib/hash.ess` and `lib/crypto.ess` are plain portable
+  E// — no inline assembly, no globals, no allocation — so every `--target`
+  compiles them. They are checked against RFC/NIST vectors by
+  `examples/crypto_hash_test.ess` and `make test-lib`; keep both green when
+  touching them, and ship `lib/` with `Makefile`, `default.nix`,
+  `etc/installer_win.nsi`, and the CI artifact lists. `use "lib/..."` falls
+  back to the compiler's own directory or `<prefix>/share/e-lang` (see
+  `parser_set_lib_dir` in `src/frontend/parser.c`).
 - **Toolchain/build changes:** keep `Makefile` the source of truth, update
   `default.nix`/`flake.nix` wrap `PATH` when new host tools are needed, and keep
   shell quoting in `src/platform/toolchain.c` safe on POSIX and `_WIN32`.

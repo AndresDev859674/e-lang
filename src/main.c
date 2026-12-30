@@ -1,5 +1,7 @@
 #if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
+/* XSI extensions: glibc guards realpath() behind _XOPEN_SOURCE. */
+#define _XOPEN_SOURCE 700
 #endif
 
 #include "analyzer.h"
@@ -24,6 +26,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 static void usage(FILE *stream)
 {
@@ -176,6 +184,135 @@ static char *generate_asm_text(const EssTarget *target, const Program *program,
 }
 #endif
 
+#if !defined(_WIN32)
+/* Resolves `argv0` through PATH, for hosts without /proc (macOS, BSD) when
+ * the compiler is invoked as `essc` rather than `./essc`. Writes the
+ * absolute path into `out` and returns 1 on success. */
+static int resolve_on_path(const char *argv0, char *out, size_t out_size)
+{
+    const char *search = getenv("PATH");
+    char candidate[4096];
+    char resolved[4096];
+    int done = 0;
+
+    if (argv0 == NULL || argv0[0] == '\0' || search == NULL) {
+        return 0;
+    }
+    while (!done && *search != '\0') {
+        const char *sep = strchr(search, ':');
+        size_t dir_len = (sep != NULL) ? (size_t)(sep - search) : strlen(search);
+        int n;
+
+        if (dir_len == 0) {
+            /* An empty PATH entry means the working directory. */
+            n = snprintf(candidate, sizeof(candidate), "%s", argv0);
+        } else {
+            n = snprintf(candidate, sizeof(candidate), "%.*s/%s",
+                         (int)dir_len, search, argv0);
+        }
+        if (n > 0 && n < (int)sizeof(candidate) &&
+            realpath(candidate, resolved) != NULL) {
+            n = snprintf(out, out_size, "%s", resolved);
+            done = (n > 0 && n < (int)out_size);
+        }
+        search = (sep != NULL) ? sep + 1 : search + strlen(search);
+    }
+    return done;
+}
+#endif
+
+/* Directory that contains this executable, used as the last-resort search
+ * root for `use` paths so `use "lib/hash.ess"` resolves whatever the current
+ * working directory is. Writes a NUL-terminated path with no trailing
+ * separator and returns 1 on success. */
+static int executable_dir(char *out, size_t out_size, const char *argv0)
+{
+    char path[4096];
+    char *slash;
+    size_t len;
+
+    if (out_size == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+
+#if defined(_WIN32)
+    (void)argv0;
+    len = (size_t)GetModuleFileNameA(NULL, path, (DWORD)sizeof(path));
+    if (len == 0 || len >= sizeof(path)) {
+        return 0;
+    }
+#else
+    {
+        ssize_t n = readlink("/proc/self/exe", path, sizeof(path) - 1);
+        if (n > 0 && (size_t)n < sizeof(path)) {
+            path[n] = '\0';
+        } else if (argv0 != NULL && strchr(argv0, '/') != NULL) {
+            if (realpath(argv0, path) == NULL) {
+                return 0;
+            }
+        } else if (!resolve_on_path(argv0, path, sizeof(path))) {
+            return 0;
+        }
+    }
+#endif
+
+    slash = strrchr(path, '/');
+#if defined(_WIN32)
+    {
+        char *back = strrchr(path, '\\');
+        if (back != NULL && (slash == NULL || back > slash)) {
+            slash = back;
+        }
+    }
+#endif
+    if (slash == NULL) {
+        return 0;
+    }
+    if (slash == path) {
+        path[1] = '\0'; /* keep the filesystem root separator */
+    } else {
+        *slash = '\0';
+    }
+    len = strlen(path);
+    if (len + 1 > out_size) {
+        return 0;
+    }
+    memcpy(out, path, len + 1);
+    return 1;
+}
+
+/* 1 when `dir` holds the bundled `lib/` modules. */
+static int has_modules(const char *dir)
+{
+    char probe[4096];
+    FILE *file;
+
+    if (snprintf(probe, sizeof(probe), "%s/lib/hash.ess", dir) >= (int)sizeof(probe)) {
+        return 0;
+    }
+    file = fopen(probe, "rb");
+    if (file == NULL) {
+        return 0;
+    }
+    fclose(file);
+    return 1;
+}
+
+/* Root under which `use` paths are resolved as a last resort. Portable
+ * layouts keep `lib/` next to the executable; prefix installs keep it under
+ * <prefix>/share/e-lang/ with the binary in <prefix>/bin/. */
+static void module_search_root(const char *exe_dir, char *out, size_t out_size)
+{
+    if (has_modules(exe_dir)) {
+        snprintf(out, out_size, "%s", exe_dir);
+        return;
+    }
+    if (snprintf(out, out_size, "%s/../share/e-lang", exe_dir) >= (int)out_size) {
+        snprintf(out, out_size, "%s", exe_dir);
+    }
+}
+
 int main(int argc, char **argv)
 {
     const char *input = NULL;
@@ -203,6 +340,14 @@ int main(int argc, char **argv)
     Program *program = NULL;
     FILE *asm_file;
     int linked;
+    char lib_dir[4096];
+    char lib_root[4096];
+
+    /* Make `use "lib/..."` work from any working directory. */
+    if (executable_dir(lib_dir, sizeof(lib_dir), argc > 0 ? argv[0] : NULL)) {
+        module_search_root(lib_dir, lib_root, sizeof(lib_root));
+        parser_set_lib_dir(lib_root);
+    }
 
     if (argc >= 2 && strcmp(argv[1], "build") == 0) {
         return build_run(argv[0], argc - 2, argv + 2);
@@ -461,6 +606,10 @@ int main(int argc, char **argv)
         Bytecode bc;
         int status = 0;
 
+        if (emit_bytecode && !ensure_parent_dir(output, err, sizeof(err))) {
+            fprintf(stderr, "essc: %s\n", err);
+            goto fail;
+        }
         bytecode_new(&bc);
         if (!codegen_bytecode(&bc, program, err, sizeof(err))) {
             fprintf(stderr, "essc: %s\n", err);
@@ -485,6 +634,13 @@ int main(int argc, char **argv)
         return status;
     }
 
+    /* Every artifact below (.asm, .o, the linked program) lands next to
+     * `output`, whose parent directory may not exist yet. Direct-run returns
+     * above and never reaches this point, so it stays free of disk writes. */
+    if (!ensure_parent_dir(output, err, sizeof(err))) {
+        fprintf(stderr, "essc: %s\n", err);
+        goto fail;
+    }
     asm_path = with_suffix(output, ".asm");
     obj_path = with_suffix(output, ".o");
     if (no_nasm) {

@@ -1120,6 +1120,42 @@ static char *path_dirname_dup(const char *path)
     return ess_strndup(path, len);
 }
 
+/* Last-resort root for `use` paths: a directory holding the bundled `lib/`
+ * modules, set once from main() before parsing. */
+static char *lib_search_dir = NULL;
+
+void parser_set_lib_dir(const char *dir)
+{
+    free(lib_search_dir);
+    lib_search_dir = NULL;
+    if (dir == NULL || dir[0] == '\0') {
+        return;
+    }
+    lib_search_dir = ess_strndup(dir, strlen(dir));
+}
+
+static char *try_relative(const char *dir, const char *req_path)
+{
+    size_t dir_len = strlen(dir);
+    size_t req_len = strlen(req_path);
+    int need_sep = dir_len > 0 && dir[dir_len - 1] != '/' && dir[dir_len - 1] != '\\';
+    char *joined = (char *)ess_malloc(dir_len + (size_t)(need_sep ? 1 : 0) + req_len + 1);
+    char *norm;
+
+    memcpy(joined, dir, dir_len);
+    if (need_sep) {
+        joined[dir_len] = '/';
+    }
+    memcpy(joined + dir_len + (size_t)(need_sep ? 1 : 0), req_path, req_len + 1);
+    norm = normalize_path(joined);
+    free(joined);
+    if (file_exists(norm)) {
+        return norm;
+    }
+    free(norm);
+    return NULL;
+}
+
 static char *resolve_include_path(const char *current_file, const char *req_path)
 {
     char *candidate;
@@ -1141,24 +1177,11 @@ static char *resolve_include_path(const char *current_file, const char *req_path
     if (current_file != NULL) {
         char *dir = path_dirname_dup(current_file);
         if (dir != NULL) {
-            size_t dir_len = strlen(dir);
-            size_t req_len = strlen(req_path);
-            int need_sep = dir_len > 0 && dir[dir_len - 1] != '/' && dir[dir_len - 1] != '\\';
-            char *joined = (char *)ess_malloc(dir_len + (size_t)(need_sep ? 1 : 0) + req_len + 1);
-            char *norm;
-
-            memcpy(joined, dir, dir_len);
-            if (need_sep) {
-                joined[dir_len] = '/';
-            }
-            memcpy(joined + dir_len + (size_t)(need_sep ? 1 : 0), req_path, req_len + 1);
-            norm = normalize_path(joined);
-            free(joined);
+            char *found = try_relative(dir, req_path);
             free(dir);
-            if (file_exists(norm)) {
-                return norm;
+            if (found != NULL) {
+                return found;
             }
-            free(norm);
         }
     }
 
@@ -1168,6 +1191,13 @@ static char *resolve_include_path(const char *current_file, const char *req_path
         return candidate;
     }
     free(candidate);
+
+    /* Last, the compiler's own search root (the directory holding `essc` for
+     * a portable layout, <prefix>/share/e-lang for a prefix install), so
+     * `use "lib/hash.ess"` resolves from any working directory. */
+    if (lib_search_dir != NULL) {
+        return try_relative(lib_search_dir, req_path);
+    }
     return NULL;
 }
 

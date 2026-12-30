@@ -24,7 +24,7 @@ steps:
           target="$${pair#*:}"
           make clean
           make CC="zig cc -target $${target}"
-          tar -czf "release_assets/e-lang-$${name}.tar.gz" essc essvm LICENSE README.md
+          tar -czf "release_assets/e-lang-$${name}.tar.gz" essc essvm LICENSE README.md lib
         done
 
 trigger:
@@ -95,7 +95,7 @@ steps:
           if [ "$${installer}" = "true" ]; then
             makensis -DARCH="$${arch}" -DOUT_FILE="$PWD/release_assets/e-lang-$${name}.exe" -DSRC_DIR="$PWD" etc/installer_win.nsi
           else
-            files="essc.exe essvm.exe LICENSE README.md"
+            files="essc.exe essvm.exe LICENSE README.md lib"
             [ "$${variant}" != "minimal" ] && files="$${files} nasm.exe LICENSE.nasm"
             [ "$${variant}" = "zig" ] && files="$${files} zig.exe LICENSE.zig zig/lib/std/README.txt"
             zip -r "release_assets/e-lang-$${name}.zip" $${files}

@@ -148,7 +148,12 @@ compiler, shared ``bitstruct`` layouts and any other top-level forms accepted
 by the parser) into the same program; it is not an external build-system
 dependency. Paths are normalized. A relative path first resolves against the
 directory containing the file with the ``use`` directive, then against the
-working directory. The main source file itself counts as already active.
+working directory, and finally against the compiler's own search root: the
+directory that holds ``essc`` (portable layout, with ``lib/`` beside the
+binary) or ``<prefix>/share/e-lang`` (prefix installs such as Nix). That last
+tier is where the bundled ``lib/hash.ess`` and ``lib/crypto.ess`` live, so
+``use "lib/hash.ess";`` compiles from any working directory. The main source
+file itself counts as already active.
 
 A canonical file is included at most once (diamond includes are deduplicated).
 An include that reaches an already-active file on the current include chain is
@@ -157,7 +162,9 @@ rejected with ``circular include``; missing files are rejected with
 directives, resolved relative to *their* directory. Errors inside an included
 file are prefixed with that file's path. Circular rejection is verified by
 ``tests/fail_circular_a.ess`` / ``tests/fail_circular_b.ess``; a compiling,
-running inclusion test is ``examples/use_test.ess`` + ``examples/use_lib.ess``.
+running inclusion test is ``examples/use_test.ess`` + ``examples/use_lib.ess``,
+and ``examples/crypto_hash_test.ess`` exercises the bundled modules through
+this mechanism (``make test-lib``).
 
 .. _2-the-platform-boundary:
 

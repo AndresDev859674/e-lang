@@ -25,15 +25,16 @@ stdenv.mkDerivation {
   '';
 
   doCheck = true;
-  checkPhase = "make test-apps test-tools";
+  checkPhase = "make test-apps test-tools test-lib";
 
   installPhase = ''
     runHook preInstall
     install -Dm755 essc $out/bin/essc
     install -Dm755 essvm $out/bin/essvm
     install -Dm644 LICENSE $out/share/licenses/e-lang/LICENSE
-    mkdir -p $out/share/doc/e-lang
+    mkdir -p $out/share/doc/e-lang $out/share/e-lang
     cp -r README.md docs releases tools demos $out/share/doc/e-lang/
+    cp -r lib $out/share/e-lang/lib
     wrapProgram $out/bin/essc --prefix PATH : ${lib.makeBinPath [ nasm binutils ]}
     runHook postInstall
   '';

@@ -54,6 +54,8 @@ static int write_file_bytes(const char *path, const void *data, size_t len,
     return 1;
 }
 
+#if defined(__linux__)
+/* argv vector handed to the POSIX image/fallback runners. */
 static char **make_child_argv(const char *program_path, int arg_count,
                               char *const *args)
 {
@@ -67,6 +69,7 @@ static char **make_child_argv(const char *program_path, int arg_count,
     child[arg_count + 1] = NULL;
     return child;
 }
+#endif
 
 #endif
 
